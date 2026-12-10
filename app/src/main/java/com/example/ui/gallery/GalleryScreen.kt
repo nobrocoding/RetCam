@@ -113,6 +113,7 @@ import com.example.ui.theme.EtchedLabel
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LedAmber
+import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
@@ -131,6 +132,8 @@ fun GalleryScreen(
     onOpenPrint: (Long) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val dismissThresholdPx = with(LocalDensity.current) { 104.dp.toPx() }
@@ -243,7 +246,7 @@ fun GalleryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CameraBodyDark.copy(alpha = (1f - pullProgress * 0.42f).coerceIn(0.45f, 1f)))
+            .background(colorScheme.background.copy(alpha = (1f - pullProgress * 0.42f).coerceIn(0.45f, 1f)))
             .testTag("gallery_root_container")
     ) {
         Column(
@@ -256,11 +259,11 @@ fun GalleryScreen(
                     scaleX = scale
                     scaleY = scale
                 }
-                .background(CameraBodyDark)
+                .background(colorScheme.background)
         ) {
-            // Unified tactile off-white rounded header ("Back to camera" + count + compact Recycle Bin pill)
+            // Unified tactile rounded header ("Back to camera" + count + compact Recycle Bin pill)
             Surface(
-                color = CameraBodyCream,
+                color = palette.headerSurface,
                 shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                 shadowElevation = 6.dp,
                 modifier = Modifier
@@ -292,7 +295,7 @@ fun GalleryScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = stringResource(R.string.back_to_camera),
-                                tint = HandwritingInk,
+                                tint = palette.headerText,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
@@ -300,7 +303,7 @@ fun GalleryScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 lineHeight = 18.sp,
-                                color = HandwritingInk,
+                                color = palette.headerText,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -321,7 +324,7 @@ fun GalleryScreen(
                                 fontSize = 10.5.sp,
                                 lineHeight = 13.sp,
                                 letterSpacing = 0.6.sp,
-                                color = PaperMutedInk,
+                                color = palette.headerMuted,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(
@@ -349,7 +352,7 @@ fun GalleryScreen(
                             .width(34.dp)
                             .height(3.5.dp)
                             .clip(CircleShape)
-                            .background(HandwritingInk.copy(alpha = 0.16f))
+                            .background(palette.headerGrip)
                     )
                 }
             }
@@ -386,10 +389,10 @@ fun GalleryScreen(
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = CameraDeckSurface,
-                                        labelColor = EtchedLabel,
-                                        selectedContainerColor = PolaroidPaper,
-                                        selectedLabelColor = CameraBodyDark
+                                        containerColor = colorScheme.surface,
+                                        labelColor = colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = colorScheme.onBackground,
+                                        selectedLabelColor = colorScheme.background
                                     )
                                 )
                             }
@@ -406,10 +409,10 @@ fun GalleryScreen(
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = CameraDeckSurface,
-                                        labelColor = EtchedLabel,
-                                        selectedContainerColor = PolaroidPaper,
-                                        selectedLabelColor = CameraBodyDark
+                                        containerColor = colorScheme.surface,
+                                        labelColor = colorScheme.onSurfaceVariant,
+                                        selectedContainerColor = colorScheme.onBackground,
+                                        selectedLabelColor = colorScheme.background
                                     )
                                 )
                             }
@@ -463,9 +466,9 @@ fun GalleryScreen(
     printPendingPermanentDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { printPendingPermanentDelete = null },
-            containerColor = CameraDeckSurface,
-            titleContentColor = PolaroidPaper,
-            textContentColor = EtchedLabel,
+            containerColor = colorScheme.surface,
+            titleContentColor = colorScheme.onSurface,
+            textContentColor = colorScheme.onSurfaceVariant,
             title = { Text(text = stringResource(R.string.permanent_delete_confirm_title)) },
             text = { Text(text = stringResource(R.string.permanent_delete_confirm_message)) },
             confirmButton = {
@@ -484,7 +487,7 @@ fun GalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { printPendingPermanentDelete = null }) {
-                    Text(text = stringResource(R.string.cancel), color = EtchedLabel)
+                    Text(text = stringResource(R.string.cancel), color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -493,9 +496,9 @@ fun GalleryScreen(
     if (showEmptyBinConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyBinConfirm = false },
-            containerColor = CameraDeckSurface,
-            titleContentColor = PolaroidPaper,
-            textContentColor = EtchedLabel,
+            containerColor = colorScheme.surface,
+            titleContentColor = colorScheme.onSurface,
+            textContentColor = colorScheme.onSurfaceVariant,
             title = { Text(text = stringResource(R.string.empty_bin_confirm_title)) },
             text = { Text(text = stringResource(R.string.empty_bin_confirm_message)) },
             confirmButton = {
@@ -514,7 +517,7 @@ fun GalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEmptyBinConfirm = false }) {
-                    Text(text = stringResource(R.string.cancel), color = EtchedLabel)
+                    Text(text = stringResource(R.string.cancel), color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -528,6 +531,8 @@ private fun RecycleBinPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -547,26 +552,26 @@ private fun RecycleBinPillButton(
         label = "recycle_pill_shadow"
     )
     val containerColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) CameraBodyDark else PureWhite,
+        targetValue = if (isViewingRecycleBin) colorScheme.onSurface else palette.cameraButtonTop,
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_container"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) CameraBodyDark else CameraCreamBorder,
+        targetValue = if (isViewingRecycleBin) colorScheme.onSurface else palette.cameraButtonBorder,
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_border"
     )
     val iconTint by animateColorAsState(
         targetValue = when {
-            isViewingRecycleBin -> LedAmber
+            isViewingRecycleBin -> palette.accentAmber
             deletedPrintsCount > 0 -> ShutterRed
-            else -> HandwritingInk.copy(alpha = 0.72f)
+            else -> palette.headerText.copy(alpha = 0.72f)
         },
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_icon"
     )
     val textColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) PolaroidPaper else HandwritingInk,
+        targetValue = if (isViewingRecycleBin) colorScheme.surface else palette.headerText,
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_text"
     )
@@ -629,6 +634,7 @@ private fun RecycleBinSection(
     onRequestEmptyBin: () -> Unit,
     emptyStateModifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Column(modifier = Modifier.fillMaxSize()) {
         // Compact 10-day retention subtitle + Empty Bin action
         Row(
@@ -642,7 +648,7 @@ private fun RecycleBinSection(
             Text(
                 text = stringResource(R.string.recycle_bin_banner),
                 style = MaterialTheme.typography.bodySmall,
-                color = EtchedLabel,
+                color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
             if (deletedPrints.isNotEmpty()) {
@@ -676,14 +682,14 @@ private fun RecycleBinSection(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(CameraDeckSurface)
-                        .border(1.dp, CameraBezel, CircleShape),
+                        .background(colorScheme.surface)
+                        .border(1.dp, colorScheme.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = null,
-                        tint = EtchedLabel,
+                        tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -691,13 +697,13 @@ private fun RecycleBinSection(
                 Text(
                     text = stringResource(R.string.recycle_bin_empty_title),
                     style = MaterialTheme.typography.titleMedium,
-                    color = PolaroidPaper
+                    color = colorScheme.onBackground
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.recycle_bin_empty_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = EtchedLabel,
+                    color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
@@ -733,15 +739,17 @@ private fun RecycleBinPrintRow(
     onDeleteForever: () -> Unit
 ) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val daysLeft = PrintRepository.daysRemaining(print.deletedAt)
     val daysLabel = if (daysLeft == 1) "1 day left" else "$daysLeft days left"
 
     Surface(
-        color = CameraDeckSurface,
+        color = colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, CameraBezel, RoundedCornerShape(16.dp))
+            .border(1.dp, colorScheme.outline, RoundedCornerShape(16.dp))
             .testTag("recycle_bin_item_${print.id}")
     ) {
         Row(
@@ -758,6 +766,7 @@ private fun RecycleBinPrintRow(
                     .aspectRatio(POLAROID_ASPECT_RATIO)
                     .clip(RoundedCornerShape(4.dp))
                     .background(PolaroidPaper)
+                    .border(0.75.dp, Color(0xFFDCD6CA), RoundedCornerShape(4.dp))
                     .padding(4.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -784,7 +793,7 @@ private fun RecycleBinPrintRow(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 18.sp,
-                    color = PolaroidPaper,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -798,12 +807,12 @@ private fun RecycleBinPrintRow(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         lineHeight = 13.sp,
-                        color = EtchedLabel,
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
                     )
                     Surface(
-                        color = LedAmber.copy(alpha = 0.18f),
+                        color = palette.accentAmber.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
@@ -812,7 +821,7 @@ private fun RecycleBinPrintRow(
                             fontSize = 9.5.sp,
                             lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = LedAmber,
+                            color = palette.accentAmber,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -827,8 +836,8 @@ private fun RecycleBinPrintRow(
                     Button(
                         onClick = onRestore,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = PolaroidPaper,
-                            contentColor = CameraBodyDark
+                            containerColor = colorScheme.onSurface,
+                            contentColor = colorScheme.surface
                         ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -999,6 +1008,7 @@ private fun EmptyGalleryState(
     onReturnToCamera: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier.padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1050,7 +1060,7 @@ private fun EmptyGalleryState(
         Text(
             text = stringResource(R.string.gallery_empty_title),
             style = MaterialTheme.typography.headlineSmall,
-            color = PolaroidPaper
+            color = colorScheme.onBackground
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -1058,7 +1068,7 @@ private fun EmptyGalleryState(
         Text(
             text = stringResource(R.string.gallery_empty_subtitle),
             style = MaterialTheme.typography.bodyMedium,
-            color = EtchedLabel,
+            color = colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
 

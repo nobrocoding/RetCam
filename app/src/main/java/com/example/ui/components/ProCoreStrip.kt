@@ -1,0 +1,634 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.HistogramData
+import com.example.data.model.HistogramMode
+import com.example.data.model.ProControlTab
+import com.example.data.model.ProCoreControl
+import com.example.data.model.ProFocusMode
+import com.example.data.model.ProMeteringMode
+import com.example.data.model.ProSettings
+import com.example.data.model.WbPreset
+import com.example.data.model.ZebraMode
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LedAmber
+import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.PureWhite
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Framed RGB / Luminance live histogram positioned in the Pro Mode top camera bar,
+ * matching the crisp cream/light-gray rounded graph card with vertical gridlines.
+ */
+@Composable
+fun ProTopBarHistogram(
+    data: HistogramData,
+    mode: HistogramMode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    val bgColor = if (palette.isDark) Color(0xFF202227) else Color(0xFFE8E3D7)
+    val borderColor = if (palette.isDark) Color(0xFF9EA2AA) else Color(0xFF2B2B2F)
+    val gridColor = if (palette.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.10f)
+
+    Box(
+        modifier = modifier
+            .size(width = 74.dp, height = 40.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(bgColor)
+            .border(1.1.dp, borderColor, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "Live histogram: ${mode.label}. Tap to cycle mode." }
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .testTag("pro_top_bar_histogram")
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // Subtle vertical quarter gridlines matching the camera histogram meter
+            for (i in 1..3) {
+                val gx = w * (i / 4f)
+                drawLine(
+                    color = gridColor,
+                    start = Offset(gx, 0f),
+                    end = Offset(gx, h),
+                    strokeWidth = 1f
+                )
+            }
+
+            if (mode == HistogramMode.OFF) return@Canvas
+
+            fun drawCurve(bins: FloatArray, strokeColor: Color, fillColor: Color) {
+                val count = bins.size
+                if (count < 2) return
+                val stepX = w / (count - 1).toFloat()
+
+                val fillPath = Path().apply {
+                    moveTo(0f, h)
+                    for (i in 0 until count) {
+                        val x = i * stepX
+                        val y = h - (bins[i].coerceIn(0f, 1f) * h * 0.90f)
+                        lineTo(x, y)
+                    }
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(fillPath, color = fillColor)
+
+                val linePath = Path().apply {
+                    for (i in 0 until count) {
+                        val x = i * stepX
+                        val y = h - (bins[i].coerceIn(0f, 1f) * h * 0.90f)
+                        if (i == 0) moveTo(x, y) else lineTo(x, y)
+                    }
+                }
+                drawPath(linePath, color = strokeColor, style = Stroke(width = 1.35f, cap = StrokeCap.Round))
+            }
+
+            if (mode == HistogramMode.RGB) {
+                drawCurve(data.blue, Color(0xFF3B82F6), Color(0xFF3B82F6).copy(alpha = 0.20f))
+                drawCurve(data.green, Color(0xFF22C55E), Color(0xFF22C55E).copy(alpha = 0.20f))
+                drawCurve(data.red, Color(0xFFEF4444), Color(0xFFEF4444).copy(alpha = 0.22f))
+            } else {
+                val lumaColor = if (palette.isDark) PureWhite else Color(0xFF232327)
+                drawCurve(data.luma, lumaColor, lumaColor.copy(alpha = 0.24f))
+            }
+        }
+    }
+}
+
+/**
+ * Sleek dark charcoal Pro Mode control strip sitting directly below the viewfinder:
+ * - 5 Core Controls: ISO, SHUTTER, EV, MF, WB (each with independent Auto toggle)
+ * - Fine horizontal tick-slider with amber center needle & tactile haptic detents
+ * - Compact per-setting AUTO toggle pill + Assists/Tools button for Peaking, Level, Metering, AEB/Intervalometer, LUTs
+ */
+@Composable
+fun ProCoreControlStrip(
+    settings: ProSettings,
+    capabilities: CameraHardwareCapabilities,
+    selectedControl: ProCoreControl,
+    onSelectControl: (ProCoreControl) -> Unit,
+    onToggleAuto: (ProCoreControl) -> Unit,
+    onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit,
+    onMfDraggingChanged: (Boolean) -> Unit,
+    onOpenProTools: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val isSelectedAuto = settings.isCoreControlAuto(selectedControl)
+    val currentNormalized = remember(settings, capabilities, selectedControl) {
+        normalizedValueForControl(selectedControl, settings, capabilities)
+    }
+
+    val hasActiveExtraAssist = settings.aebEnabled ||
+        settings.intervalometerEnabled ||
+        settings.aeLocked ||
+        settings.afLocked ||
+        settings.meteringMode != ProMeteringMode.MATRIX ||
+        settings.zebraMode != ZebraMode.OFF ||
+        settings.customLutPath != null
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .testTag("pro_core_control_strip"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1. Five Core Pro Readout Columns: ISO | SHUTTER | EV | MF | WB
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ProCoreControl.entries.forEach { control ->
+                val isSelected = control == selectedControl
+                val isAuto = settings.isCoreControlAuto(control)
+                val valueText = settings.formattedCoreValue(control)
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (isSelected) {
+                                // Tapping an already-selected column toggles its per-setting Auto mode
+                                onToggleAuto(control)
+                            } else {
+                                onSelectControl(control)
+                            }
+                        }
+                        .padding(vertical = 3.dp)
+                        .testTag("pro_core_col_${control.name.lowercase()}")
+                ) {
+                    Text(
+                        text = control.label,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        letterSpacing = 0.6.sp,
+                        color = if (isSelected) LedAmber else Color(0xFF96969E),
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = valueText,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            isSelected && !isAuto -> PureWhite
+                            isSelected && isAuto -> LedAmber
+                            !isAuto -> PureWhite.copy(alpha = 0.92f)
+                            else -> Color(0xFFB5B5BD)
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(2.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) LedAmber else Color.Transparent)
+                    )
+                }
+            }
+        }
+
+        // 2. Per-Setting AUTO pill + Fine Horizontal Precision Tick-Slider + Assists/Tools button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Independent per-setting AUTO toggle for the currently selected control
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (isSelectedAuto) LedAmber else Color(0xFF2B2B30),
+                modifier = Modifier
+                    .height(30.dp)
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelectedAuto) LedAmber else Color(0xFF42424A),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleAuto(selectedControl)
+                    }
+                    .testTag("pro_core_auto_toggle")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 9.dp)
+                ) {
+                    Text(
+                        text = "AUTO",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp,
+                        color = if (isSelectedAuto) Color(0xFF1A1A1C) else Color(0xFFD0D0D8),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Fine horizontal precision tick-slider (directly matching the mockup's graduated ruler)
+            ProPrecisionTickSlider(
+                normalizedValue = currentNormalized,
+                isAuto = isSelectedAuto,
+                onScrub = { newNorm ->
+                    applyNormalizedControlValue(
+                        control = selectedControl,
+                        normalized = newNorm,
+                        capabilities = capabilities,
+                        onUpdateSettings = onUpdateSettings
+                    )
+                },
+                onDraggingChanged = { dragging ->
+                    if (selectedControl == ProCoreControl.MF) {
+                        onMfDraggingChanged(dragging)
+                    } else if (!dragging) {
+                        onMfDraggingChanged(false)
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp)
+            )
+
+            // Compact Assists / Pro Tools trigger (Peaking, Level, Metering, Lock, Zebra, AEB/Intervalometer, LUTs)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (hasActiveExtraAssist) Color(0xFF2F2A1F) else Color(0xFF2B2B30),
+                modifier = Modifier
+                    .height(30.dp)
+                    .border(
+                        width = 1.dp,
+                        color = if (hasActiveExtraAssist) LedAmber.copy(alpha = 0.7f) else Color(0xFF42424A),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenProTools()
+                    }
+                    .testTag("pro_tools_button")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Pro mode assists and tools",
+                        tint = if (hasActiveExtraAssist) LedAmber else Color(0xFFD0D0D8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProPrecisionTickSlider(
+    normalizedValue: Float,
+    isAuto: Boolean,
+    onScrub: (Float) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var lastDetent by remember { mutableIntStateOf((normalizedValue * 36f).roundToInt()) }
+    val latestOnScrub by rememberUpdatedState(onScrub)
+    val latestOnDragChanged by rememberUpdatedState(onDraggingChanged)
+    val latestNorm by rememberUpdatedState(normalizedValue)
+
+    fun dispatchNorm(raw: Float) {
+        val clamped = raw.coerceIn(0f, 1f)
+        val detent = (clamped * 36f).roundToInt()
+        if (detent != lastDetent) {
+            lastDetent = detent
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        latestOnScrub(clamped)
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    dispatchNorm(offset.x / widthPx)
+                }
+            }
+            .pointerInput(Unit) {
+                var workingNorm = latestNorm
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        workingNorm = (startOffset.x / widthPx).coerceIn(0f, 1f)
+                        latestOnDragChanged(true)
+                        dispatchNorm(workingNorm)
+                    },
+                    onDragEnd = { latestOnDragChanged(false) },
+                    onDragCancel = { latestOnDragChanged(false) },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        workingNorm = (workingNorm + dragAmount / widthPx).coerceIn(0f, 1f)
+                        dispatchNorm(workingNorm)
+                    }
+                )
+            }
+            .testTag("pro_precision_tick_slider"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val baseY = h * 0.86f
+            val totalTicks = 45
+            val stepX = w / (totalTicks - 1).toFloat()
+
+            for (i in 0 until totalTicks) {
+                val x = i * stepX
+                val isMajor = i % 5 == 0
+                val distFromCenter = abs((i / (totalTicks - 1).toFloat()) - 0.5f) * 2f
+                val edgeFade = (1f - (distFromCenter * distFromCenter * 0.72f)).coerceIn(0.15f, 1f)
+                val tickHeight = if (isMajor) h * 0.44f else h * 0.24f
+
+                drawLine(
+                    color = PureWhite.copy(alpha = (if (isMajor) 0.78f else 0.44f) * edgeFade),
+                    start = Offset(x, baseY - tickHeight),
+                    end = Offset(x, baseY),
+                    strokeWidth = if (isMajor) 2.2f else 1.4f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Active amber indicator needle
+            val needleX = (normalizedValue.coerceIn(0f, 1f) * w)
+            val needleColor = if (isAuto) LedAmber.copy(alpha = 0.58f) else LedAmber
+            drawLine(
+                color = needleColor,
+                start = Offset(needleX, h * 0.14f),
+                end = Offset(needleX, baseY + 1f),
+                strokeWidth = 3.8f,
+                cap = StrokeCap.Round
+            )
+            // Soft warm halo around needle
+            drawLine(
+                color = needleColor.copy(alpha = 0.26f),
+                start = Offset(needleX, h * 0.14f),
+                end = Offset(needleX, baseY + 1f),
+                strokeWidth = 9f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+private fun normalizedValueForControl(
+    control: ProCoreControl,
+    settings: ProSettings,
+    capabilities: CameraHardwareCapabilities
+): Float {
+    return when (control) {
+        ProCoreControl.ISO -> {
+            val minLog = ln(capabilities.isoRange.first.coerceAtLeast(25).toDouble())
+            val maxLog = ln(capabilities.isoRange.last.coerceAtLeast(100).toDouble())
+            val span = (maxLog - minLog).coerceAtLeast(0.01)
+            val currentLog = ln(settings.isoValue.coerceIn(capabilities.isoRange).toDouble())
+            ((currentLog - minLog) / span).toFloat().coerceIn(0f, 1f)
+        }
+
+        ProCoreControl.SHUTTER -> {
+            val minLog = ln(capabilities.shutterRangeNs.first.coerceAtLeast(10_000L).toDouble())
+            val maxLog = ln(capabilities.shutterRangeNs.last.coerceAtLeast(1_000_000L).toDouble())
+            val span = (maxLog - minLog).coerceAtLeast(0.01)
+            val currentLog = ln(settings.shutterSpeedNs.coerceIn(capabilities.shutterRangeNs).toDouble())
+            ((currentLog - minLog) / span).toFloat().coerceIn(0f, 1f)
+        }
+
+        ProCoreControl.EV -> {
+            val minEv = capabilities.evRangeStops.start.coerceAtMost(-1f)
+            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(1f)
+            val value = if (settings.evAuto) 0f else settings.evCompensationStops
+            ((value - minEv) / (maxEv - minEv)).coerceIn(0f, 1f)
+        }
+
+        ProCoreControl.MF -> {
+            settings.manualFocusNormalized.coerceIn(0f, 1f)
+        }
+
+        ProCoreControl.WB -> {
+            ((settings.wbKelvin - 2000f) / 6000f).coerceIn(0f, 1f)
+        }
+    }
+}
+
+private fun applyNormalizedControlValue(
+    control: ProCoreControl,
+    normalized: Float,
+    capabilities: CameraHardwareCapabilities,
+    onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit
+) {
+    val t = normalized.coerceIn(0f, 1f)
+    when (control) {
+        ProCoreControl.ISO -> {
+            val minLog = ln(capabilities.isoRange.first.coerceAtLeast(25).toDouble())
+            val maxLog = ln(capabilities.isoRange.last.coerceAtLeast(100).toDouble())
+            val rawIso = kotlin.math.exp(minLog + t * (maxLog - minLog)).roundToInt()
+            val stepped = ((rawIso + 25) / 50 * 50).coerceIn(capabilities.isoRange)
+            onUpdateSettings { it.copy(isoAuto = false, isoValue = stepped) }
+        }
+
+        ProCoreControl.SHUTTER -> {
+            val minLog = ln(capabilities.shutterRangeNs.first.coerceAtLeast(10_000L).toDouble())
+            val maxLog = ln(capabilities.shutterRangeNs.last.coerceAtLeast(1_000_000L).toDouble())
+            val ns = kotlin.math.exp(minLog + t * (maxLog - minLog)).toLong()
+                .coerceIn(capabilities.shutterRangeNs)
+            onUpdateSettings { it.copy(shutterAuto = false, shutterSpeedNs = ns) }
+        }
+
+        ProCoreControl.EV -> {
+            val minEv = capabilities.evRangeStops.start.coerceAtMost(-1f)
+            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(1f)
+            val rawEv = minEv + t * (maxEv - minEv)
+            val snappedEv = (rawEv * 3f).roundToInt() / 3f
+            onUpdateSettings { it.copy(evAuto = false, evCompensationStops = snappedEv) }
+        }
+
+        ProCoreControl.MF -> {
+            onUpdateSettings {
+                it.copy(
+                    focusMode = ProFocusMode.MF,
+                    manualFocusNormalized = t
+                )
+            }
+        }
+
+        ProCoreControl.WB -> {
+            val kelvin = ((2000f + t * 6000f) / 100f).roundToInt() * 100
+            onUpdateSettings {
+                it.copy(
+                    wbAuto = false,
+                    wbPreset = WbPreset.CUSTOM,
+                    wbKelvin = kelvin.coerceIn(2000, 8000)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Clean modal bottom sheet housing all advanced Pro Mode assists & controls
+ * (Focus Peaking, Spirit Level, Metering Modes, AE/AF Lock, Zebra Stripes, Composition Guides,
+ * Intervalometer, AEB, Physical Lens/Aperture, Color Profiles & .cube LUTs, C1/C2 Presets).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProToolsBottomSheet(
+    settings: ProSettings,
+    capabilities: CameraHardwareCapabilities,
+    selectedTab: ProControlTab,
+    hasPresetC1: Boolean,
+    hasPresetC2: Boolean,
+    onSelectTab: (ProControlTab) -> Unit,
+    onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit,
+    onMfDraggingChanged: (Boolean) -> Unit,
+    onSelectPhysicalLens: (String?) -> Unit,
+    onImportCubeLut: () -> Unit,
+    onClearCubeLut: () -> Unit,
+    onSavePreset: (Int) -> Unit,
+    onLoadPreset: (Int) -> Unit,
+    onResetPro: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colorScheme = MaterialTheme.colorScheme
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.background,
+        contentColor = colorScheme.onBackground,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 38.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "PRO ASSISTS & CONTROLS",
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            ProControlsPanel(
+                settings = settings,
+                capabilities = capabilities,
+                selectedTab = selectedTab,
+                isExpanded = true,
+                hasPresetC1 = hasPresetC1,
+                hasPresetC2 = hasPresetC2,
+                onSelectTab = onSelectTab,
+                onToggleExpanded = onDismiss,
+                onUpdateSettings = onUpdateSettings,
+                onMfDraggingChanged = onMfDraggingChanged,
+                onSelectPhysicalLens = onSelectPhysicalLens,
+                onImportCubeLut = onImportCubeLut,
+                onClearCubeLut = onClearCubeLut,
+                onSavePreset = onSavePreset,
+                onLoadPreset = onLoadPreset,
+                onResetPro = onResetPro
+            )
+        }
+    }
+}

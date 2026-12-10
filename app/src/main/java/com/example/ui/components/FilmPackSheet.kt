@@ -78,14 +78,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.FilmPack
-import com.example.ui.theme.CameraBezel
 import com.example.ui.theme.CameraBodyDark
-import com.example.ui.theme.CameraDeckSurface
-import com.example.ui.theme.CameraSurfaceElevated
-import com.example.ui.theme.EtchedLabel
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LoadedBadgeYellow
+import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
@@ -110,6 +107,7 @@ fun FilmPackSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colorScheme = MaterialTheme.colorScheme
     var activeTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var focusedPackId by remember(selectedPackId, filmPacks) {
@@ -122,15 +120,15 @@ fun FilmPackSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = CameraBodyDark,
-        contentColor = PolaroidPaper,
+        containerColor = colorScheme.background,
+        contentColor = colorScheme.onBackground,
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(vertical = 12.dp)
                     .size(width = 40.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(CameraBezel)
+                    .background(colorScheme.outline)
             )
         }
     ) {
@@ -144,7 +142,7 @@ fun FilmPackSheet(
             Text(
                 text = stringResource(R.string.film_sheet_title),
                 style = MaterialTheme.typography.headlineSmall,
-                color = PolaroidPaper,
+                color = colorScheme.onBackground,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 20.dp)
@@ -158,7 +156,7 @@ fun FilmPackSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(CameraDeckSurface)
+                    .background(colorScheme.surfaceVariant)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -221,16 +219,18 @@ private fun SheetSegmentTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(9.dp),
-        color = if (selected) CameraSurfaceElevated else Color.Transparent,
+        color = if (selected) colorScheme.surface else Color.Transparent,
+        shadowElevation = if (selected) 1.5.dp else 0.dp,
         modifier = modifier
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
-            color = if (selected) PolaroidPaper else EtchedLabel,
+            color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -252,6 +252,8 @@ private fun FilmPacksCarouselContent(
     onFocusPack: (FilmPack) -> Unit,
     onLoadPack: (FilmPack) -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val categories = remember(filmPacks) { filmPacks.map { it.category }.distinct() }
     val visiblePacks = remember(filmPacks, selectedCategory) {
         if (selectedCategory == null) filmPacks else filmPacks.filter { it.category == selectedCategory }
@@ -297,10 +299,10 @@ private fun FilmPacksCarouselContent(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = CameraDeckSurface,
-                            labelColor = EtchedLabel,
-                            selectedContainerColor = PolaroidPaper,
-                            selectedLabelColor = CameraBodyDark
+                            containerColor = colorScheme.surface,
+                            labelColor = colorScheme.onSurfaceVariant,
+                            selectedContainerColor = colorScheme.onBackground,
+                            selectedLabelColor = colorScheme.background
                         )
                     )
                 }
@@ -318,10 +320,10 @@ private fun FilmPacksCarouselContent(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = CameraDeckSurface,
-                            labelColor = EtchedLabel,
-                            selectedContainerColor = PolaroidPaper,
-                            selectedLabelColor = CameraBodyDark
+                            containerColor = colorScheme.surface,
+                            labelColor = colorScheme.onSurfaceVariant,
+                            selectedContainerColor = colorScheme.onBackground,
+                            selectedLabelColor = colorScheme.background
                         )
                     )
                 }
@@ -380,7 +382,7 @@ private fun FilmPacksCarouselContent(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     lineHeight = 22.sp,
-                    color = PolaroidPaper,
+                    color = colorScheme.onBackground,
                     maxLines = 2,
                     softWrap = true,
                     overflow = TextOverflow.Ellipsis,
@@ -388,8 +390,8 @@ private fun FilmPacksCarouselContent(
                 )
                 Surface(
                     shape = CircleShape,
-                    color = CameraDeckSurface,
-                    modifier = Modifier.border(1.dp, CameraBezel, CircleShape)
+                    color = colorScheme.surface,
+                    modifier = Modifier.border(1.dp, colorScheme.outline, CircleShape)
                 ) {
                     Text(
                         text = focusedPack.category.uppercase(Locale.US),
@@ -398,7 +400,7 @@ private fun FilmPacksCarouselContent(
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.6.sp,
-                        color = EtchedLabel,
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
@@ -410,7 +412,7 @@ private fun FilmPacksCarouselContent(
                 text = describeFilmPack(focusedPack),
                 style = MaterialTheme.typography.bodyMedium,
                 lineHeight = 20.sp,
-                color = EtchedLabel,
+                color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 6.dp)
             )
@@ -457,8 +459,8 @@ private fun FilmPacksCarouselContent(
             } else {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = CameraDeckSurface,
-                    modifier = Modifier.border(1.dp, LoadedBadgeYellow.copy(alpha = 0.65f), RoundedCornerShape(50))
+                    color = colorScheme.surface,
+                    modifier = Modifier.border(1.dp, palette.accentAmber.copy(alpha = 0.7f), RoundedCornerShape(50))
                 ) {
                     Text(
                         text = "CURRENTLY LOADED",
@@ -467,7 +469,7 @@ private fun FilmPacksCarouselContent(
                         lineHeight = 14.sp,
                         letterSpacing = 1.sp,
                         fontWeight = FontWeight.Bold,
-                        color = LoadedBadgeYellow,
+                        color = palette.accentAmber,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
@@ -680,6 +682,9 @@ private fun FilmPackCreatorContent(
     var doubleVisionOffset by remember { mutableFloatStateOf(0f) }
     var vhsScanlines by remember { mutableFloatStateOf(0f) }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -694,12 +699,12 @@ private fun FilmPackCreatorContent(
             label = { Text("Pack Name", style = MaterialTheme.typography.labelMedium) },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = LoadedBadgeYellow,
-                unfocusedBorderColor = CameraBezel,
-                focusedTextColor = PolaroidPaper,
-                unfocusedTextColor = PolaroidPaper,
-                focusedLabelColor = LoadedBadgeYellow,
-                unfocusedLabelColor = EtchedLabel
+                focusedBorderColor = palette.accentAmber,
+                unfocusedBorderColor = colorScheme.outline,
+                focusedTextColor = colorScheme.onBackground,
+                unfocusedTextColor = colorScheme.onBackground,
+                focusedLabelColor = palette.accentAmber,
+                unfocusedLabelColor = colorScheme.onSurfaceVariant
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -726,14 +731,14 @@ private fun FilmPackCreatorContent(
             Text(
                 text = "Monochrome B&W",
                 style = MaterialTheme.typography.bodyMedium,
-                color = PolaroidPaper
+                color = colorScheme.onBackground
             )
             Switch(
                 checked = isMonochrome,
                 onCheckedChange = { isMonochrome = it },
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = CameraBodyDark,
-                    checkedTrackColor = LoadedBadgeYellow
+                    checkedThumbColor = colorScheme.onSecondary,
+                    checkedTrackColor = palette.accentAmber
                 )
             )
         }
@@ -787,16 +792,18 @@ private fun CreatorSlider(
     range: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = label, style = MaterialTheme.typography.labelMedium, color = PolaroidPaper)
+            Text(text = label, style = MaterialTheme.typography.labelMedium, color = colorScheme.onBackground)
             Text(
                 text = String.format(Locale.US, "%.2f", value),
                 style = MaterialTheme.typography.labelSmall,
-                color = LoadedBadgeYellow
+                color = palette.accentAmber
             )
         }
         Slider(
@@ -804,9 +811,9 @@ private fun CreatorSlider(
             onValueChange = onValueChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = LoadedBadgeYellow,
-                activeTrackColor = LoadedBadgeYellow,
-                inactiveTrackColor = CameraDeckSurface
+                thumbColor = palette.accentAmber,
+                activeTrackColor = palette.accentAmber,
+                inactiveTrackColor = colorScheme.surfaceVariant
             )
         )
     }

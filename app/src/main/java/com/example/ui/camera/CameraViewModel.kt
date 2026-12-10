@@ -10,14 +10,28 @@ import com.example.data.local.CameraPrefs
 import com.example.data.local.CameraPrefsStore
 import com.example.data.local.PrintEntity
 import com.example.data.model.AspectFormat
+import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.FilmPack
 import com.example.data.model.FlashMode
+import com.example.data.model.HistogramData
+import com.example.data.model.HistogramMode
+import com.example.data.model.LevelOrientation
+import com.example.data.model.ProAutomationState
+import com.example.data.model.ProCaptureFormat
+import com.example.data.model.ProControlTab
+import com.example.data.model.ProCoreControl
+import com.example.data.model.ProFocusMode
+import com.example.data.model.ProSettings
+import com.example.data.model.ThemeMode
+import com.example.data.model.WbPreset
 import com.example.data.repository.FilmPackRepository
 import com.example.data.repository.FilmPreviewCache
 import com.example.data.repository.PrintRepository
 import com.example.graphics.FilmShaderRenderer
 import com.example.graphics.PolaroidFrameCompositor
 import com.example.ui.components.ActionPopupState
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -76,16 +90,33 @@ data class CameraUiState(
     val isCapturing: Boolean = false,
     val shutterFlashVisible: Boolean = false,
     val photoBoothSequence: PhotoBoothSequenceState? = null,
+    val photoBoothAutoMode: Boolean = false,
+    val manualPhotoBoothShotsTaken: Int = 0,
     val ejectedPrint: EjectedPrintState? = null,
     val filmSwapAnimation: FilmSwapAnimationState? = null,
     val ledFlickerTriggerId: Long = 0L,
     val isSoundMuted: Boolean = false,
     val actionPopupsEnabled: Boolean = true,
     val recycleBinEnabled: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showSettingsDialog: Boolean = false,
     val showFilmPackSheet: Boolean = false,
     val showReloadDialog: Boolean = false,
-    val actionPopup: ActionPopupState? = null
+    val actionPopup: ActionPopupState? = null,
+    // Pro Mode state
+    val proModeEnabled: Boolean = false,
+    val proSettings: ProSettings = ProSettings.Default,
+    val proCapabilities: CameraHardwareCapabilities = CameraHardwareCapabilities(),
+    val selectedCoreControl: ProCoreControl = ProCoreControl.ISO,
+    val selectedProTab: ProControlTab = ProControlTab.ASSIST,
+    val isProPanelExpanded: Boolean = true,
+    val showProToolsSheet: Boolean = false,
+    val isMfDragging: Boolean = false,
+    val histogramData: HistogramData = HistogramData(),
+    val levelOrientation: LevelOrientation = LevelOrientation(),
+    val hasPresetC1: Boolean = false,
+    val hasPresetC2: Boolean = false,
+    val proAutomationState: ProAutomationState? = null
 )
 
 class CameraViewModel(
@@ -99,10 +130,14 @@ class CameraViewModel(
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
     private val loadedPacksFlow = MutableStateFlow<List<FilmPack>>(listOf(FilmPack.FallbackPlaceholder))
+    private val proSettingsAdapter = Moshi.Builder().build().adapter(ProSettings::class.java)
+    private var cachedPresetC1Json: String? = null
+    private var cachedPresetC2Json: String? = null
     private var developmentJob: Job? = null
     private var formatBadgeJob: Job? = null
     private var flashBadgeJob: Job? = null
     private var captureJob: Job? = null
+    private val manualPhotoBoothFrames = mutableListOf<Bitmap>()
 
     init {
         viewModelScope.launch {
@@ -146,6 +181,9 @@ class CameraViewModel(
 
                 val packMaxShots = resolvedPack.defaultShotCount
 
+                cachedPresetC1Json = prefs.proPresetC1Json
+                cachedPresetC2Json = prefs.proPresetC2Json
+
                 _uiState.update { state ->
                     val syncedEjected = state.ejectedPrint?.let { current ->
                         if (current.print.id > 0L) {
@@ -163,6 +201,11 @@ class CameraViewModel(
                         isSoundMuted = prefs.soundMuted,
                         actionPopupsEnabled = prefs.actionPopupsEnabled,
                         recycleBinEnabled = prefs.recycleBinEnabled,
+                        themeMode = prefs.themeMode,
+                        proModeEnabled = prefs.proModeEnabled,
+                        hasPresetC1 = !prefs.proPresetC1Json.isNullOrBlank(),
+                        hasPresetC2 = !prefs.proPresetC2Json.isNullOrBlank(),
+                        photoBoothAutoMode = prefs.photoBoothAutoMode,
                         allFilmPacks = packs,
                         filmPacks = visiblePacks,
                         hiddenFilmPackIds = prefs.hiddenFilmPackIds,
@@ -217,7 +260,11 @@ class CameraViewModel(
             } else {
                 CameraSelector.LENS_FACING_BACK
             }
-            state.copy(lensFacing = nextLens, zoomRatio = 1f)
+            state.copy(
+                lensFacing = nextLens,
+                zoomRatio = 1f,
+                proSettings = state.proSettings.copy(selectedPhysicalLensId = null)
+            )
         }
     }
 
@@ -225,6 +272,258 @@ class CameraViewModel(
         _uiState.update { state ->
             if (state.lensFacing == actualLensFacing) state
             else state.copy(lensFacing = actualLensFacing)
+        }
+    }
+
+    // ---- Pro Mode Controls ----
+
+    fun toggleProMode() {
+        val next = !_uiState.value.proModeEnabled
+        if (!next) {
+            stopProAutomation()
+        }
+        _uiState.update {
+            it.copy(
+                proModeEnabled = next,
+                isProPanelExpanded = if (next) true else it.isProPanelExpanded,
+                showProToolsSheet = if (!next) false else it.showProToolsSheet,
+                isMfDragging = false
+            )
+        }
+        viewModelScope.launch {
+            cameraPrefsStore.setProModeEnabled(next)
+        }
+    }
+
+    fun selectCoreControl(control: ProCoreControl) {
+        _uiState.update { it.copy(selectedCoreControl = control) }
+    }
+
+    /**
+     * Toggles Auto mode independently for one of the 5 core Pro controls (ISO, SHUTTER, EV, MF, WB)
+     * so users can manually dial in a single parameter while leaving the rest on Auto.
+     */
+    fun toggleCoreControlAuto(control: ProCoreControl) {
+        _uiState.update { state ->
+            val current = state.proSettings
+            val updated = when (control) {
+                ProCoreControl.ISO -> current.copy(isoAuto = !current.isoAuto)
+                ProCoreControl.SHUTTER -> current.copy(shutterAuto = !current.shutterAuto)
+                ProCoreControl.EV -> if (current.evAuto) {
+                    current.copy(evAuto = false)
+                } else {
+                    current.copy(evAuto = true, evCompensationStops = 0f)
+                }
+                ProCoreControl.MF -> if (current.focusMode == ProFocusMode.MF) {
+                    current.copy(focusMode = ProFocusMode.AF_S)
+                } else {
+                    current.copy(focusMode = ProFocusMode.MF)
+                }
+                ProCoreControl.WB -> if (current.wbAuto) {
+                    current.copy(wbAuto = false, wbPreset = WbPreset.CUSTOM)
+                } else {
+                    current.copy(wbAuto = true, wbPreset = WbPreset.AUTO)
+                }
+            }
+            state.copy(proSettings = updated)
+        }
+    }
+
+    fun cycleCaptureFormat() {
+        _uiState.update { state ->
+            val values = ProCaptureFormat.entries
+            val nextIdx = (values.indexOf(state.proSettings.captureFormat) + 1) % values.size
+            state.copy(proSettings = state.proSettings.copy(captureFormat = values[nextIdx]))
+        }
+    }
+
+    fun cycleFocusMode() {
+        _uiState.update { state ->
+            val next = when (state.proSettings.focusMode) {
+                ProFocusMode.AF_S -> ProFocusMode.AF_C
+                ProFocusMode.AF_C -> ProFocusMode.MF
+                ProFocusMode.MF -> ProFocusMode.AF_S
+            }
+            state.copy(proSettings = state.proSettings.copy(focusMode = next))
+        }
+    }
+
+    fun cyclePhysicalLens() {
+        val state = _uiState.value
+        if (state.isCapturing) return
+        val lenses = state.proCapabilities.physicalLenses
+        if (lenses.size <= 1) return
+        val currentId = state.proSettings.selectedPhysicalLensId ?: state.proCapabilities.activeCameraId
+        val idx = lenses.indexOfFirst { it.cameraId == currentId }
+        val nextLens = lenses[(idx + 1).mod(lenses.size)]
+        selectPhysicalLens(nextLens.cameraId)
+    }
+
+    fun openProToolsSheet() {
+        _uiState.update { it.copy(showProToolsSheet = true) }
+    }
+
+    fun dismissProToolsSheet() {
+        _uiState.update { it.copy(showProToolsSheet = false) }
+    }
+
+    fun selectProTab(tab: ProControlTab) {
+        _uiState.update { it.copy(selectedProTab = tab, isProPanelExpanded = true) }
+    }
+
+    fun toggleProPanelExpanded() {
+        _uiState.update { it.copy(isProPanelExpanded = !it.isProPanelExpanded) }
+    }
+
+    fun setMfDragging(dragging: Boolean) {
+        _uiState.update { it.copy(isMfDragging = dragging) }
+    }
+
+    fun updateProSettings(transform: (ProSettings) -> ProSettings) {
+        _uiState.update { state ->
+            state.copy(proSettings = transform(state.proSettings))
+        }
+    }
+
+    fun selectPhysicalLens(cameraId: String?) {
+        if (_uiState.value.isCapturing) return
+        _uiState.update { state ->
+            state.copy(
+                zoomRatio = 1f,
+                proSettings = state.proSettings.copy(selectedPhysicalLensId = cameraId)
+            )
+        }
+    }
+
+    fun onCapabilitiesReady(capabilities: CameraHardwareCapabilities) {
+        _uiState.update { state ->
+            val current = state.proSettings
+            val clampedIso = current.isoValue.coerceIn(
+                capabilities.isoRange.first,
+                capabilities.isoRange.last
+            )
+            val clampedShutter = current.shutterSpeedNs.coerceIn(
+                capabilities.shutterRangeNs.first,
+                capabilities.shutterRangeNs.last
+            )
+            val clampedEv = current.evCompensationStops.coerceIn(
+                capabilities.evRangeStops.start.coerceAtMost(-0.33f),
+                capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
+            )
+            state.copy(
+                proCapabilities = capabilities,
+                proSettings = current.copy(
+                    isoValue = clampedIso,
+                    shutterSpeedNs = clampedShutter,
+                    evCompensationStops = clampedEv
+                )
+            )
+        }
+    }
+
+    fun onHistogramUpdate(data: HistogramData) {
+        _uiState.update { it.copy(histogramData = data) }
+    }
+
+    fun cycleHistogramMode() {
+        _uiState.update { state ->
+            val next = when (state.proSettings.histogramMode) {
+                HistogramMode.RGB -> HistogramMode.LUMA
+                HistogramMode.LUMA -> HistogramMode.RGB
+                HistogramMode.OFF -> HistogramMode.RGB
+            }
+            state.copy(proSettings = state.proSettings.copy(histogramMode = next))
+        }
+    }
+
+    fun onLevelOrientationChanged(orientation: LevelOrientation) {
+        _uiState.update { it.copy(levelOrientation = orientation) }
+    }
+
+    fun setCustomLut(name: String, path: String) {
+        _uiState.update { state ->
+            state.copy(
+                proSettings = state.proSettings.copy(
+                    customLutName = name,
+                    customLutPath = path
+                )
+            )
+        }
+        showStatusMessage("Loaded LUT: $name")
+    }
+
+    fun clearCustomLut() {
+        _uiState.update { state ->
+            state.copy(
+                proSettings = state.proSettings.copy(
+                    customLutName = null,
+                    customLutPath = null
+                )
+            )
+        }
+        showStatusMessage("Removed custom LUT")
+    }
+
+    fun saveProPreset(slot: Int) {
+        val snapshot = _uiState.value.proSettings
+        val json = runCatching { proSettingsAdapter.toJson(snapshot) }.getOrNull() ?: return
+        if (slot == 1) cachedPresetC1Json = json else cachedPresetC2Json = json
+        _uiState.update {
+            if (slot == 1) it.copy(hasPresetC1 = true) else it.copy(hasPresetC2 = true)
+        }
+        viewModelScope.launch {
+            cameraPrefsStore.saveProPreset(slot, json)
+        }
+        showStatusMessage("Saved Pro Preset C$slot")
+    }
+
+    fun loadProPreset(slot: Int) {
+        val rawJson = if (slot == 1) cachedPresetC1Json else cachedPresetC2Json
+        if (rawJson.isNullOrBlank()) {
+            showStatusMessage("Preset C$slot is empty")
+            return
+        }
+        val parsed = runCatching { proSettingsAdapter.fromJson(rawJson) }.getOrNull()
+        if (parsed != null) {
+            _uiState.update { state ->
+                val caps = state.proCapabilities
+                state.copy(
+                    proSettings = parsed.copy(
+                        isoValue = parsed.isoValue.coerceIn(caps.isoRange.first, caps.isoRange.last),
+                        shutterSpeedNs = parsed.shutterSpeedNs.coerceIn(
+                            caps.shutterRangeNs.first,
+                            caps.shutterRangeNs.last
+                        ),
+                        selectedPhysicalLensId = parsed.selectedPhysicalLensId?.takeIf { id ->
+                            caps.physicalLenses.any { it.cameraId == id }
+                        }
+                    )
+                )
+            }
+            showStatusMessage("Loaded Pro Preset C$slot")
+        } else {
+            showStatusMessage("Unable to read Preset C$slot", isError = true)
+        }
+    }
+
+    fun resetProSettings() {
+        stopProAutomation()
+        _uiState.update { it.copy(proSettings = ProSettings.Default) }
+        showStatusMessage("Pro Mode reset to defaults")
+    }
+
+    fun stopProAutomation() {
+        if (_uiState.value.proAutomationState != null) {
+            captureJob?.cancel()
+            captureJob = null
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    proAutomationState = null,
+                    shutterFlashVisible = false,
+                    frontScreenFlashActive = false
+                )
+            }
         }
     }
 
@@ -249,6 +548,13 @@ class CameraViewModel(
         _uiState.update { it.copy(isSoundMuted = muted) }
         viewModelScope.launch {
             cameraPrefsStore.setSoundMuted(muted)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _uiState.update { it.copy(themeMode = mode) }
+        viewModelScope.launch {
+            cameraPrefsStore.setThemeMode(mode)
         }
     }
 
@@ -327,10 +633,31 @@ class CameraViewModel(
         }
     }
 
+    fun setPhotoBoothAutoMode(auto: Boolean) {
+        if (_uiState.value.isCapturing) return
+        if (auto && manualPhotoBoothFrames.isNotEmpty()) {
+            clearManualPhotoBoothShots()
+        }
+        _uiState.update { it.copy(photoBoothAutoMode = auto) }
+        viewModelScope.launch {
+            cameraPrefsStore.setPhotoBoothAutoMode(auto)
+        }
+    }
+
+    fun clearManualPhotoBoothShots() {
+        manualPhotoBoothFrames.forEach { if (!it.isRecycled) it.recycle() }
+        manualPhotoBoothFrames.clear()
+        _uiState.update { it.copy(manualPhotoBoothShotsTaken = 0) }
+    }
+
     fun selectFilmPack(pack: FilmPack) {
         val currentPack = _uiState.value.selectedFilmPack
         val isDifferentPack = currentPack.id != pack.id
         if (!isDifferentPack) return
+
+        if (manualPhotoBoothFrames.isNotEmpty()) {
+            clearManualPhotoBoothShots()
+        }
 
         val resetShots = pack.defaultShotCount
         val swapEventId = System.nanoTime()
@@ -407,6 +734,9 @@ class CameraViewModel(
     }
 
     fun reloadFilmPack() {
+        if (manualPhotoBoothFrames.isNotEmpty()) {
+            clearManualPhotoBoothShots()
+        }
         val activePack = _uiState.value.selectedFilmPack
         val targetShots = activePack.defaultShotCount
         val swapEventId = System.nanoTime()
@@ -454,9 +784,16 @@ class CameraViewModel(
         onCountdownTick: () -> Unit = {},
         onShutterFired: () -> Unit = {},
         onEjectionStarted: () -> Unit = {},
+        onApplyEvOverride: (Float?) -> Unit = {},
+        onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String? = { _, _, _ -> null },
         captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
     ) {
         val snapshot = _uiState.value
+        if (snapshot.proAutomationState != null) {
+            stopProAutomation()
+            showStatusMessage("Pro capture stopped")
+            return
+        }
         if (snapshot.isCapturing || captureJob?.isActive == true) return
 
         if (snapshot.remainingShots <= 0) {
@@ -465,26 +802,74 @@ class CameraViewModel(
         }
 
         val activePack = snapshot.selectedFilmPack
-        if (activePack.isPhotoBooth) {
-            captureJob = capturePhotoBoothStrip(
-                activePack = activePack,
-                lensFacing = snapshot.lensFacing,
-                flashMode = snapshot.flashMode,
-                onCountdownTick = onCountdownTick,
-                onShutterFired = onShutterFired,
-                onEjectionStarted = onEjectionStarted,
-                captureAction = captureAction
-            )
-        } else {
-            captureJob = captureSinglePrint(
-                activePack = activePack,
-                activeFormat = snapshot.aspectFormat,
-                lensFacing = snapshot.lensFacing,
-                flashMode = snapshot.flashMode,
-                onShutterFired = onShutterFired,
-                onEjectionStarted = onEjectionStarted,
-                captureAction = captureAction
-            )
+        val proEnabled = snapshot.proModeEnabled
+        val proSettings = snapshot.proSettings
+
+        when {
+            activePack.isPhotoBooth && !snapshot.photoBoothAutoMode -> {
+                captureJob = captureManualPhotoBoothShot(
+                    activePack = activePack,
+                    lensFacing = snapshot.lensFacing,
+                    flashMode = snapshot.flashMode,
+                    proModeEnabled = proEnabled,
+                    proSettings = proSettings,
+                    onShutterFired = onShutterFired,
+                    onEjectionStarted = onEjectionStarted,
+                    captureAction = captureAction
+                )
+            }
+            activePack.isPhotoBooth -> {
+                captureJob = capturePhotoBoothStrip(
+                    activePack = activePack,
+                    lensFacing = snapshot.lensFacing,
+                    flashMode = snapshot.flashMode,
+                    proModeEnabled = proEnabled,
+                    proSettings = proSettings,
+                    onCountdownTick = onCountdownTick,
+                    onShutterFired = onShutterFired,
+                    onEjectionStarted = onEjectionStarted,
+                    captureAction = captureAction
+                )
+            }
+            proEnabled && proSettings.aebEnabled -> {
+                captureJob = captureAebBracket(
+                    activePack = activePack,
+                    activeFormat = snapshot.aspectFormat,
+                    lensFacing = snapshot.lensFacing,
+                    flashMode = snapshot.flashMode,
+                    proSettings = proSettings,
+                    onShutterFired = onShutterFired,
+                    onApplyEvOverride = onApplyEvOverride,
+                    onExportProFormat = onExportProFormat,
+                    captureAction = captureAction
+                )
+            }
+            proEnabled && proSettings.intervalometerEnabled -> {
+                captureJob = captureIntervalometerSeries(
+                    activePack = activePack,
+                    activeFormat = snapshot.aspectFormat,
+                    lensFacing = snapshot.lensFacing,
+                    flashMode = snapshot.flashMode,
+                    proSettings = proSettings,
+                    onShutterFired = onShutterFired,
+                    onExportProFormat = onExportProFormat,
+                    captureAction = captureAction
+                )
+            }
+            else -> {
+                captureJob = captureSinglePrint(
+                    activePack = activePack,
+                    activeFormat = snapshot.aspectFormat,
+                    lensFacing = snapshot.lensFacing,
+                    flashMode = snapshot.flashMode,
+                    proModeEnabled = proEnabled,
+                    proSettings = proSettings,
+                    onShutterFired = onShutterFired,
+                    onEjectionStarted = onEjectionStarted,
+                    onExportProFormat = onExportProFormat,
+                    captureAction = captureAction
+                )
+            }
         }
     }
 
@@ -542,8 +927,11 @@ class CameraViewModel(
         activeFormat: AspectFormat,
         lensFacing: Int,
         flashMode: FlashMode,
+        proModeEnabled: Boolean,
+        proSettings: ProSettings,
         onShutterFired: () -> Unit,
         onEjectionStarted: () -> Unit,
+        onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String?,
         captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
     ): Job = viewModelScope.launch {
         _uiState.update {
@@ -606,7 +994,12 @@ class CameraViewModel(
 
         viewModelScope.launch(Dispatchers.Default) {
             runCatching {
-                val graded = FilmShaderRenderer.renderSquareBitmap(croppedRaw, activePack)
+                val graded = FilmShaderRenderer.renderSquareBitmap(
+                    source = croppedRaw,
+                    pack = activePack,
+                    proModeEnabled = proModeEnabled,
+                    proSettings = proSettings
+                )
                 val polaroidComposite = PolaroidFrameCompositor.composite(
                     gradedPhoto = graded,
                     aspectFormat = activeFormat,
@@ -622,10 +1015,19 @@ class CameraViewModel(
                     aspectFormat = activeFormat
                 )
 
+                // Optional Pro format sidecar (DNG RAW / HEIF / RAW+JPEG) saved to MediaStore
+                val proNote = if (proModeEnabled && proSettings.captureFormat != ProCaptureFormat.JPEG) {
+                    runCatching {
+                        onExportProFormat(graded, proSettings.captureFormat, "RetCam_PRO_$captureTime")
+                    }.getOrNull()
+                } else {
+                    null
+                }
+
                 graded.recycle()
                 polaroidComposite.recycle()
-                savedPrint
-            }.onSuccess { savedPrint ->
+                savedPrint to proNote
+            }.onSuccess { (savedPrint, proNote) ->
                 withContext(Dispatchers.Main) {
                     var stillOnEjectionScreen = false
                     _uiState.update { state ->
@@ -647,6 +1049,9 @@ class CameraViewModel(
                         // User already went back to camera while processing finished; mark ready in gallery
                         printRepository.markDeveloped(savedPrint.id)
                     }
+                    if (!proNote.isNullOrBlank()) {
+                        showStatusMessage(proNote)
+                    }
                 }
             }.onFailure { error ->
                 withContext(Dispatchers.Main) {
@@ -666,15 +1071,291 @@ class CameraViewModel(
     }
 
     /**
-     * Runs a clean 4-shot countdown loop (3-2-1 per shot with a brief breather between shots),
-     * stops automatically after 4 shots, immediately starts the ejection & 10-second developing
-     * animation, and grades + composites all 4 frames into a single vertical 1x4 Photo Booth strip
-     * asynchronously in the background.
+     * Pro Mode Auto Exposure Bracketing (AEB): captures a 3-frame sequence at (-step, 0, +step) EV,
+     * grades each frame with both the active film pack and Pro color pipeline, and stores all 3 in gallery.
+     */
+    private fun captureAebBracket(
+        activePack: FilmPack,
+        activeFormat: AspectFormat,
+        lensFacing: Int,
+        flashMode: FlashMode,
+        proSettings: ProSettings,
+        onShutterFired: () -> Unit,
+        onApplyEvOverride: (Float?) -> Unit,
+        onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String?,
+        captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
+    ): Job = viewModelScope.launch {
+        val baseEv = proSettings.evCompensationStops
+        val step = proSettings.aebStepEv.coerceIn(0.33f, 2.0f)
+        val offsets = listOf(baseEv - step, baseEv, baseEv + step)
+        var capturedCount = 0
+
+        _uiState.update { it.copy(isCapturing = true, actionPopup = null) }
+
+        try {
+            offsets.forEachIndexed { idx, targetEv ->
+                _uiState.update {
+                    it.copy(
+                        proAutomationState = ProAutomationState(
+                            modeLabel = "AEB",
+                            currentShot = idx + 1,
+                            totalShots = offsets.size
+                        )
+                    )
+                }
+                onApplyEvOverride(targetEv)
+                delay(240L) // Allow AE hardware to settle at new EV bracket
+
+                val rawFrame = captureWithFlashSupport(
+                    aspectFormat = activeFormat,
+                    lensFacing = lensFacing,
+                    flashMode = flashMode,
+                    onShutterFired = onShutterFired,
+                    captureAction = captureAction
+                )
+                val ts = System.currentTimeMillis()
+                withContext(Dispatchers.Default) {
+                    val graded = FilmShaderRenderer.renderSquareBitmap(
+                        source = rawFrame,
+                        pack = activePack,
+                        proModeEnabled = true,
+                        proSettings = proSettings
+                    )
+                    val composite = PolaroidFrameCompositor.composite(
+                        gradedPhoto = graded,
+                        aspectFormat = activeFormat,
+                        filmPackName = activePack.name,
+                        createdAt = ts
+                    )
+                    val saved = printRepository.saveNewPrint(
+                        gradedBitmap = graded,
+                        polaroidCompositeBitmap = composite,
+                        filmPackId = activePack.id,
+                        filmPackName = activePack.name,
+                        aspectFormat = activeFormat
+                    )
+                    printRepository.markDeveloped(saved.id)
+                    if (proSettings.captureFormat != ProCaptureFormat.JPEG) {
+                        runCatching {
+                            onExportProFormat(graded, proSettings.captureFormat, "RetCam_AEB_${idx + 1}_$ts")
+                        }
+                    }
+                    graded.recycle()
+                    composite.recycle()
+                    if (!rawFrame.isRecycled) rawFrame.recycle()
+                }
+                capturedCount += 1
+            }
+            cameraPrefsStore.decrementShot()
+            showStatusMessage("Saved $capturedCount-shot AEB bracket to Darkroom")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            showStatusMessage(err.localizedMessage ?: "AEB capture failed", isError = true)
+        } finally {
+            onApplyEvOverride(null)
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    proAutomationState = null,
+                    shutterFlashVisible = false,
+                    frontScreenFlashActive = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Pro Mode Intervalometer: captures a configurable time-lapse burst of shots every N seconds
+     * with live HUD countdown and one-tap Stop support.
+     */
+    private fun captureIntervalometerSeries(
+        activePack: FilmPack,
+        activeFormat: AspectFormat,
+        lensFacing: Int,
+        flashMode: FlashMode,
+        proSettings: ProSettings,
+        onShutterFired: () -> Unit,
+        onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String?,
+        captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
+    ): Job = viewModelScope.launch {
+        val total = proSettings.intervalShotCount.coerceIn(2, 50)
+        val intervalSec = proSettings.intervalSeconds.coerceIn(1, 60)
+        var capturedCount = 0
+
+        _uiState.update { it.copy(isCapturing = true, actionPopup = null) }
+
+        try {
+            for (shot in 1..total) {
+                _uiState.update {
+                    it.copy(
+                        proAutomationState = ProAutomationState(
+                            modeLabel = "INT",
+                            currentShot = shot,
+                            totalShots = total,
+                            nextShotCountdownSec = 0
+                        )
+                    )
+                }
+
+                val rawFrame = captureWithFlashSupport(
+                    aspectFormat = activeFormat,
+                    lensFacing = lensFacing,
+                    flashMode = flashMode,
+                    onShutterFired = onShutterFired,
+                    captureAction = captureAction
+                )
+                val ts = System.currentTimeMillis()
+                withContext(Dispatchers.Default) {
+                    val graded = FilmShaderRenderer.renderSquareBitmap(
+                        source = rawFrame,
+                        pack = activePack,
+                        proModeEnabled = true,
+                        proSettings = proSettings
+                    )
+                    val composite = PolaroidFrameCompositor.composite(
+                        gradedPhoto = graded,
+                        aspectFormat = activeFormat,
+                        filmPackName = activePack.name,
+                        createdAt = ts
+                    )
+                    val saved = printRepository.saveNewPrint(
+                        gradedBitmap = graded,
+                        polaroidCompositeBitmap = composite,
+                        filmPackId = activePack.id,
+                        filmPackName = activePack.name,
+                        aspectFormat = activeFormat
+                    )
+                    printRepository.markDeveloped(saved.id)
+                    if (proSettings.captureFormat != ProCaptureFormat.JPEG) {
+                        runCatching {
+                            onExportProFormat(graded, proSettings.captureFormat, "RetCam_INT_${shot}_$ts")
+                        }
+                    }
+                    graded.recycle()
+                    composite.recycle()
+                    if (!rawFrame.isRecycled) rawFrame.recycle()
+                }
+                capturedCount += 1
+
+                if (shot < total) {
+                    for (rem in intervalSec downTo 1) {
+                        _uiState.update {
+                            it.copy(
+                                proAutomationState = ProAutomationState(
+                                    modeLabel = "INT",
+                                    currentShot = shot,
+                                    totalShots = total,
+                                    nextShotCountdownSec = rem
+                                )
+                            )
+                        }
+                        delay(1_000L)
+                    }
+                }
+            }
+            cameraPrefsStore.decrementShot()
+            showStatusMessage("Intervalometer saved $capturedCount shots to Darkroom")
+        } catch (ce: CancellationException) {
+            if (capturedCount > 0) {
+                showStatusMessage("Intervalometer stopped ($capturedCount saved)")
+            }
+            throw ce
+        } catch (err: Throwable) {
+            showStatusMessage(err.localizedMessage ?: "Intervalometer failed", isError = true)
+        } finally {
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    proAutomationState = null,
+                    shutterFlashVisible = false,
+                    frontScreenFlashActive = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Manual Photo Booth mode: snaps one frame per shutter tap whenever the user is ready.
+     * After capturing shots 1..3, returns cleanly to the live viewfinder with progress HUD;
+     * once shot 4 is captured, immediately compiles and ejects the 1x4 Photo Booth strip.
+     */
+    private fun captureManualPhotoBoothShot(
+        activePack: FilmPack,
+        lensFacing: Int,
+        flashMode: FlashMode,
+        proModeEnabled: Boolean,
+        proSettings: ProSettings,
+        onShutterFired: () -> Unit,
+        onEjectionStarted: () -> Unit,
+        captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
+    ): Job = viewModelScope.launch {
+        _uiState.update {
+            it.copy(
+                isCapturing = true,
+                actionPopup = null
+            )
+        }
+
+        val frameResult = runCatching {
+            captureWithFlashSupport(
+                aspectFormat = AspectFormat.WIDE_4_3,
+                lensFacing = lensFacing,
+                flashMode = flashMode,
+                onShutterFired = onShutterFired,
+                captureAction = captureAction
+            )
+        }
+
+        val rawFrame = frameResult.getOrElse { error ->
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    shutterFlashVisible = false,
+                    frontScreenFlashActive = false,
+                    actionPopup = ActionPopupState.Message(
+                        text = error.localizedMessage ?: "Capture failed. Try again.",
+                        isError = true
+                    )
+                )
+            }
+            return@launch
+        }
+
+        manualPhotoBoothFrames += rawFrame
+        val capturedCount = manualPhotoBoothFrames.size
+
+        if (capturedCount < 4) {
+            _uiState.update {
+                it.copy(
+                    isCapturing = false,
+                    manualPhotoBoothShotsTaken = capturedCount
+                )
+            }
+        } else {
+            val completedFrames = manualPhotoBoothFrames.toList()
+            manualPhotoBoothFrames.clear()
+            _uiState.update { it.copy(manualPhotoBoothShotsTaken = 0) }
+            compileAndEjectPhotoBoothStrip(
+                rawFrames = completedFrames,
+                activePack = activePack,
+                proModeEnabled = proModeEnabled,
+                proSettings = proSettings,
+                onEjectionStarted = onEjectionStarted
+            )
+        }
+    }
+
+    /**
+     * Auto Photo Booth mode: runs a clean 4-shot countdown loop (3-2-1 per shot with a brief breather
+     * between shots), stops automatically after 4 shots, then compiles and ejects the 1x4 strip.
      */
     private fun capturePhotoBoothStrip(
         activePack: FilmPack,
         lensFacing: Int,
         flashMode: FlashMode,
+        proModeEnabled: Boolean,
+        proSettings: ProSettings,
         onCountdownTick: () -> Unit,
         onShutterFired: () -> Unit,
         onEjectionStarted: () -> Unit,
@@ -763,10 +1444,28 @@ class CameraViewModel(
             return@launch
         }
 
-        // Automatically finish after 4 shots and immediately eject while GPU grades & composites in background
-        val captureTime = System.currentTimeMillis()
         _uiState.update { it.copy(photoBoothSequence = null) }
+        compileAndEjectPhotoBoothStrip(
+            rawFrames = rawFrames,
+            activePack = activePack,
+            proModeEnabled = proModeEnabled,
+            proSettings = proSettings,
+            onEjectionStarted = onEjectionStarted
+        )
+    }
 
+    /**
+     * Immediately triggers motorized ejection & developing animation while grading and compositing
+     * all 4 captured frames into a single vertical 1x4 Photo Booth strip in the background.
+     */
+    private fun compileAndEjectPhotoBoothStrip(
+        rawFrames: List<Bitmap>,
+        activePack: FilmPack,
+        proModeEnabled: Boolean,
+        proSettings: ProSettings,
+        onEjectionStarted: () -> Unit
+    ) {
+        val captureTime = System.currentTimeMillis()
         val placeholderStrip = PrintEntity(
             id = 0L,
             imagePath = "",
@@ -794,7 +1493,12 @@ class CameraViewModel(
             val gradedFrames = mutableListOf<Bitmap>()
             runCatching {
                 for (rawFrame in rawFrames) {
-                    gradedFrames += FilmShaderRenderer.renderSquareBitmap(rawFrame, activePack)
+                    gradedFrames += FilmShaderRenderer.renderSquareBitmap(
+                        source = rawFrame,
+                        pack = activePack,
+                        proModeEnabled = proModeEnabled,
+                        proSettings = proSettings
+                    )
                 }
                 val stripResult = PolaroidFrameCompositor.compositePhotoBoothStrip(
                     frames = gradedFrames,
@@ -852,6 +1556,12 @@ class CameraViewModel(
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        manualPhotoBoothFrames.forEach { if (!it.isRecycled) it.recycle() }
+        manualPhotoBoothFrames.clear()
     }
 
     private fun presentEjectedPrint(

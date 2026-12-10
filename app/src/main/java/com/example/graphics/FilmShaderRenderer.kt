@@ -11,15 +11,21 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Log
 import com.example.data.model.FilmPack
+import com.example.data.model.FocusPeakingColor
+import com.example.data.model.ProColorProfile
+import com.example.data.model.ProSettings
+import com.example.data.model.ZebraMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Offscreen hardware-accelerated OpenGL ES 2.0 renderer that processes a captured 1:1 square
- * bitmap through the exact [FilmShaderSource.FRAGMENT_SHADER_2D] pipeline for a given [FilmPack].
+ * Offscreen hardware-accelerated OpenGL ES 2.0 renderer that processes a captured bitmap through
+ * [FilmShaderSource.FRAGMENT_SHADER_2D], applying both the loaded [FilmPack] and optional Pro Mode
+ * color profile / Kelvin / Tint / Contrast / Saturation / Sharpness / custom `.cube` LUT settings.
  */
 object FilmShaderRenderer {
 
@@ -32,7 +38,6 @@ object FilmShaderRenderer {
         1f, 1f
     )
 
-    // Flip Y on texture coordinates because glReadPixels reads bottom-up while Android Bitmap is top-down
     private val QUAD_TEX_COORDS = floatArrayOf(
         0f, 0f,
         1f, 0f,
@@ -40,20 +45,31 @@ object FilmShaderRenderer {
         1f, 1f
     )
 
+    private val eglLock = Any()
+
     suspend fun renderSquareBitmap(
         source: Bitmap,
-        pack: FilmPack
+        pack: FilmPack,
+        proModeEnabled: Boolean = false,
+        proSettings: ProSettings = ProSettings.Default
     ): Bitmap = withContext(Dispatchers.Default) {
-        runCatching {
-            renderWithEgl(source, pack)
-        }.onFailure { error ->
-            Log.e(TAG, "Offscreen EGL render failed; returning original bitmap", error)
-        }.getOrElse {
-            source.copy(Bitmap.Config.ARGB_8888, false)
+        synchronized(eglLock) {
+            runCatching {
+                renderWithEgl(source, pack, proModeEnabled, proSettings)
+            }.onFailure { error ->
+                Log.e(TAG, "Offscreen EGL render failed; returning original bitmap", error)
+            }.getOrElse {
+                source.copy(Bitmap.Config.ARGB_8888, false)
+            }
         }
     }
 
-    private fun renderWithEgl(source: Bitmap, pack: FilmPack): Bitmap {
+    private fun renderWithEgl(
+        source: Bitmap,
+        pack: FilmPack,
+        proModeEnabled: Boolean,
+        proSettings: ProSettings
+    ): Bitmap {
         val width = source.width
         val height = source.height
 
@@ -61,9 +77,14 @@ object FilmShaderRenderer {
         var context: EGLContext = EGL14.EGL_NO_CONTEXT
         var surface: EGLSurface = EGL14.EGL_NO_SURFACE
         var program = 0
-        val textures = IntArray(1)
+        val textures = IntArray(2) // [0] = source photo, [1] = optional 3D LUT texture
+        var parsedLut: ParsedCubeLut? = null
 
         try {
+            if (proModeEnabled && !proSettings.customLutPath.isNullOrBlank()) {
+                parsedLut = CubeLutParser.parseFile(File(proSettings.customLutPath))
+            }
+
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             check(display != EGL14.EGL_NO_DISPLAY) { "Unable to get EGL14 display" }
 
@@ -75,6 +96,8 @@ object FilmShaderRenderer {
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_STENCIL_SIZE, 0,
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
                 EGL14.EGL_NONE
@@ -112,7 +135,7 @@ object FilmShaderRenderer {
             program = createProgram(FilmShaderSource.VERTEX_SHADER, FilmShaderSource.FRAGMENT_SHADER_2D)
             GLES20.glUseProgram(program)
 
-            GLES20.glGenTextures(1, textures, 0)
+            GLES20.glGenTextures(2, textures, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0])
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -120,6 +143,18 @@ object FilmShaderRenderer {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
             GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, source, 0)
+
+            var lutSize = 0f
+            if (parsedLut != null) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[1])
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, parsedLut.packedBitmap, 0)
+                lutSize = parsedLut.size.toFloat()
+            }
 
             GLES20.glViewport(0, 0, width, height)
 
@@ -139,8 +174,16 @@ object FilmShaderRenderer {
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexelSize"), 1f / width, 1f / height)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uTime"), (System.nanoTime() % 10000L) / 1000f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFocusLoupeZoom"), 1f)
 
             bindFilmPackUniforms(program, pack)
+            bindProModeUniforms(
+                program = program,
+                proEnabled = proModeEnabled,
+                settings = proSettings,
+                lutSize = lutSize,
+                includeLiveAssists = false
+            )
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glFinish()
@@ -153,13 +196,19 @@ object FilmShaderRenderer {
             output.copyPixelsFromBuffer(pixelBuffer)
             return output
         } finally {
-            if (textures[0] != 0) GLES20.glDeleteTextures(1, textures, 0)
+            parsedLut?.packedBitmap?.let { if (!it.isRecycled) it.recycle() }
+            if (textures[0] != 0 || textures[1] != 0) GLES20.glDeleteTextures(2, textures, 0)
             if (program != 0) GLES20.glDeleteProgram(program)
             if (display != EGL14.EGL_NO_DISPLAY) {
-                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                EGL14.eglMakeCurrent(
+                    display,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT
+                )
                 if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
                 if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
-                EGL14.eglTerminate(display)
+                EGL14.eglReleaseThread()
             }
         }
     }
@@ -181,6 +230,67 @@ object FilmShaderRenderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uDoubleVisionOffset"), pack.doubleVisionOffset)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uVhsScanlines"), pack.vhsScanlines)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uDirectFlashFalloff"), pack.directFlashFalloff)
+    }
+
+    internal fun bindProModeUniforms(
+        program: Int,
+        proEnabled: Boolean,
+        settings: ProSettings,
+        lutSize: Float,
+        includeLiveAssists: Boolean
+    ) {
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(program, "uProEnabled"),
+            if (proEnabled) 1f else 0f
+        )
+        // Subtle Kelvin warmth bias around neutral 5500K so manual WB stays visually responsive
+        // even on hardware/emulator cameras that ignore Camera2 COLOR_CORRECTION_GAINS
+        val wbWarmth = if (proEnabled && !settings.wbAuto) {
+            ((settings.wbKelvin - 5500f) / 3000f).coerceIn(-0.95f, 0.95f) * 0.65f
+        } else {
+            0f
+        }
+        val tintShift = if (proEnabled) settings.tintShift.coerceIn(-1f, 1f) * 0.7f else 0f
+        val profileVal = when (settings.colorProfile) {
+            ProColorProfile.STANDARD -> 0f
+            ProColorProfile.FLAT_LOG -> 1f
+            ProColorProfile.MONOCHROME -> 2f
+        }
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProWbWarmth"), wbWarmth)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProTintShift"), tintShift)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProColorProfile"), profileVal)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProContrast"), settings.contrastAdjust)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProSaturation"), settings.saturationAdjust)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uProSharpness"), settings.sharpnessAdjust)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uLutTexture"), 1)
+        GLES20.glUniform1f(
+            GLES20.glGetUniformLocation(program, "uLutEnabled"),
+            if (proEnabled && lutSize >= 2f) 1f else 0f
+        )
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uLutSize"), lutSize)
+
+        val peakingVal = if (proEnabled && includeLiveAssists) {
+            when (settings.focusPeakingColor) {
+                FocusPeakingColor.OFF -> 0f
+                FocusPeakingColor.RED -> 1f
+                FocusPeakingColor.YELLOW -> 2f
+                FocusPeakingColor.GREEN -> 3f
+            }
+        } else {
+            0f
+        }
+        val zebraVal = if (proEnabled && includeLiveAssists) {
+            when (settings.zebraMode) {
+                ZebraMode.OFF -> 0f
+                ZebraMode.HIGHLIGHTS -> 1f
+                ZebraMode.SHADOWS -> 2f
+                ZebraMode.BOTH -> 3f
+            }
+        } else {
+            0f
+        }
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFocusPeakingMode"), peakingVal)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uZebraMode"), zebraVal)
     }
 
     internal fun createProgram(vertexSource: String, fragmentSource: String): Int {

@@ -52,14 +52,8 @@ import com.example.ui.components.ActionPopupState
 import com.example.ui.components.FloatingActionPopupPill
 import com.example.ui.components.PolaroidPrintCard
 import com.example.ui.components.PrintActionButtonsRow
-import com.example.ui.theme.CameraBodyCream
-import com.example.ui.theme.CameraBodyDark
-import com.example.ui.theme.CameraDeckSurface
-import com.example.ui.theme.EtchedLabel
-import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.PaperMutedInk
-import com.example.ui.theme.PolaroidPaper
+import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.ShutterRed
 import kotlinx.coroutines.launch
 import java.io.File
@@ -99,16 +93,18 @@ fun PrintDetailScreen(
     var actionPopup by remember { mutableStateOf<ActionPopupState?>(null) }
 
     val activePrint = prints.getOrNull(pagerState.currentPage)
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CameraBodyDark)
+            .background(colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Consistent white rounded header with Back and swipe page counter
+            // Consistent tactile rounded header with Back and swipe page counter
             Surface(
-                color = CameraBodyCream,
+                color = palette.headerSurface,
                 shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                 shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
@@ -132,14 +128,14 @@ fun PrintDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.back_button_desc),
-                            tint = HandwritingInk,
+                            tint = palette.headerText,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = stringResource(R.string.gallery_title),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = HandwritingInk,
+                            color = palette.headerText,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -151,7 +147,7 @@ fun PrintDetailScreen(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = PaperMutedInk,
+                            color = palette.headerMuted,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
@@ -218,7 +214,7 @@ fun PrintDetailScreen(
                             Text(
                                 text = "Swipe left or right to browse prints",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = EtchedLabel,
+                                color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -283,9 +279,9 @@ fun PrintDetailScreen(
         val useRecycleBin = galleryState.recycleBinEnabled
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = CameraDeckSurface,
-            titleContentColor = PolaroidPaper,
-            textContentColor = EtchedLabel,
+            containerColor = colorScheme.surface,
+            titleContentColor = colorScheme.onSurface,
+            textContentColor = colorScheme.onSurfaceVariant,
             title = {
                 Text(
                     text = stringResource(
@@ -335,7 +331,7 @@ fun PrintDetailScreen(
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text(
                         text = stringResource(R.string.cancel),
-                        color = EtchedLabel
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }

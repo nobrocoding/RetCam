@@ -32,13 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.data.local.CameraPrefs
-import com.example.ui.theme.AmberLed
-import com.example.ui.theme.CameraBezel
-import com.example.ui.theme.CameraBodyDark
-import com.example.ui.theme.CameraDeckSurface
-import com.example.ui.theme.EtchedLabel
-import com.example.ui.theme.PolaroidPaper
-import com.example.ui.theme.ReadyLed
+import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ShutterCoral
 import com.example.ui.theme.WarningLed
 
@@ -51,14 +46,16 @@ fun PackReloadDialog(
     onDismiss: () -> Unit
 ) {
     val isEmpty = remainingShots == 0
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = CameraDeckSurface,
+            color = colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, CameraBezel, RoundedCornerShape(20.dp))
+                .border(1.dp, colorScheme.outline, RoundedCornerShape(20.dp))
                 .testTag("pack_reload_dialog")
         ) {
             Column(
@@ -73,14 +70,14 @@ fun PackReloadDialog(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(CameraBodyDark)
-                            .border(1.dp, CameraBezel, RoundedCornerShape(12.dp)),
+                            .background(colorScheme.surfaceVariant)
+                            .border(1.dp, colorScheme.outline, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CameraRoll,
                             contentDescription = null,
-                            tint = if (isEmpty) WarningLed else AmberLed,
+                            tint = if (isEmpty) WarningLed else palette.accentAmber,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -91,12 +88,12 @@ fun PackReloadDialog(
                                 if (isEmpty) R.string.pack_empty_title else R.string.pack_reload_title
                             ),
                             style = MaterialTheme.typography.titleMedium,
-                            color = PolaroidPaper
+                            color = colorScheme.onSurface
                         )
                         Text(
                             text = "$activePackName · $remainingShots/$maxShots LEFT",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isEmpty) WarningLed else AmberLed
+                            color = if (isEmpty) WarningLed else palette.accentAmber
                         )
                     }
                 }
@@ -106,7 +103,7 @@ fun PackReloadDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(CameraBodyDark)
+                        .background(colorScheme.surfaceVariant)
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -119,7 +116,7 @@ fun PackReloadDialog(
                                 .height(8.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isFilled) AmberLed else CameraBezel
+                                    if (isFilled) palette.accentAmber else colorScheme.outline
                                 )
                         )
                     }
@@ -130,7 +127,7 @@ fun PackReloadDialog(
                         if (isEmpty) R.string.pack_empty_subtitle else R.string.pack_reload_subtitle
                     ),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = EtchedLabel
+                    color = colorScheme.onSurfaceVariant
                 )
 
                 Spacer(modifier = Modifier.height(2.dp))
@@ -147,7 +144,7 @@ fun PackReloadDialog(
                         Text(
                             text = stringResource(R.string.pack_reload_cancel),
                             style = MaterialTheme.typography.labelLarge,
-                            color = EtchedLabel
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -157,7 +154,7 @@ fun PackReloadDialog(
                         onClick = onReloadConfirm,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ShutterCoral,
-                            contentColor = PolaroidPaper
+                            contentColor = PureWhite
                         ),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.testTag("pack_reload_confirm_button")

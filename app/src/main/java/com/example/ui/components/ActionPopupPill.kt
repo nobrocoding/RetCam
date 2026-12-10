@@ -31,10 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PrintMediaExporter
-import com.example.ui.theme.CameraBezel
-import com.example.ui.theme.CameraDeckSurface
-import com.example.ui.theme.LedAmber
-import com.example.ui.theme.PolaroidPaper
+import com.example.ui.theme.LocalRetCamPalette
 import kotlinx.coroutines.delay
 
 /**
@@ -69,6 +66,8 @@ fun FloatingActionPopupPill(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
 
     LaunchedEffect(popup?.id) {
         if (popup != null) {
@@ -95,8 +94,8 @@ fun FloatingActionPopupPill(
                         onDismiss()
                     },
                     shape = CircleShape,
-                    color = CameraDeckSurface,
-                    border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f)),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, palette.accentAmber.copy(alpha = 0.6f)),
                     shadowElevation = 10.dp,
                     modifier = Modifier.testTag("open_in_gallery_pill")
                 ) {
@@ -108,21 +107,21 @@ fun FloatingActionPopupPill(
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = null,
-                            tint = LedAmber,
+                            tint = palette.accentAmber,
                             modifier = Modifier.size(17.dp)
                         )
                         Text(
                             text = stringResource(R.string.open_in_gallery),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = PolaroidPaper,
+                            color = colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = stringResource(R.string.open_in_gallery),
-                            tint = LedAmber.copy(alpha = 0.9f),
+                            tint = palette.accentAmber.copy(alpha = 0.9f),
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -133,8 +132,8 @@ fun FloatingActionPopupPill(
                 Surface(
                     onClick = onDismiss,
                     shape = CircleShape,
-                    color = CameraDeckSurface,
-                    border = BorderStroke(1.dp, CameraBezel),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outline),
                     shadowElevation = 8.dp,
                     modifier = Modifier.testTag("action_message_pill")
                 ) {
@@ -142,7 +141,7 @@ fun FloatingActionPopupPill(
                         text = active.text,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = PolaroidPaper,
+                        color = colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)

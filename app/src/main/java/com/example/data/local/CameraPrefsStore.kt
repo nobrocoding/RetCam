@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AspectFormat
 import com.example.data.model.FilmPack
 import com.example.data.model.FlashMode
+import com.example.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -27,7 +28,12 @@ data class CameraPrefs(
     val soundMuted: Boolean = false,
     val actionPopupsEnabled: Boolean = true,
     val recycleBinEnabled: Boolean = true,
-    val hiddenFilmPackIds: Set<String> = emptySet()
+    val hiddenFilmPackIds: Set<String> = emptySet(),
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val proModeEnabled: Boolean = false,
+    val proPresetC1Json: String? = null,
+    val proPresetC2Json: String? = null,
+    val photoBoothAutoMode: Boolean = false
 ) {
     companion object {
         const val MAX_SHOTS_PER_PACK = FilmPack.STANDARD_SHOTS_PER_PACK
@@ -44,6 +50,11 @@ class CameraPrefsStore(private val context: Context) {
         val ACTION_POPUPS_ENABLED = booleanPreferencesKey("action_popups_enabled")
         val RECYCLE_BIN_ENABLED = booleanPreferencesKey("recycle_bin_enabled")
         val HIDDEN_FILM_PACK_IDS = stringSetPreferencesKey("hidden_film_pack_ids")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PRO_MODE_ENABLED = booleanPreferencesKey("pro_mode_enabled")
+        val PRO_PRESET_C1 = stringPreferencesKey("pro_preset_c1")
+        val PRO_PRESET_C2 = stringPreferencesKey("pro_preset_c2")
+        val PHOTO_BOOTH_AUTO_MODE = booleanPreferencesKey("photo_booth_auto_mode")
     }
 
     val prefsFlow: Flow<CameraPrefs> = context.cameraPrefsDataStore.data.map { prefs ->
@@ -58,7 +69,12 @@ class CameraPrefsStore(private val context: Context) {
             soundMuted = prefs[Keys.SOUND_MUTED] ?: false,
             actionPopupsEnabled = prefs[Keys.ACTION_POPUPS_ENABLED] ?: true,
             recycleBinEnabled = prefs[Keys.RECYCLE_BIN_ENABLED] ?: true,
-            hiddenFilmPackIds = prefs[Keys.HIDDEN_FILM_PACK_IDS] ?: emptySet()
+            hiddenFilmPackIds = prefs[Keys.HIDDEN_FILM_PACK_IDS] ?: emptySet(),
+            themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
+            proModeEnabled = prefs[Keys.PRO_MODE_ENABLED] ?: false,
+            proPresetC1Json = prefs[Keys.PRO_PRESET_C1],
+            proPresetC2Json = prefs[Keys.PRO_PRESET_C2],
+            photoBoothAutoMode = prefs[Keys.PHOTO_BOOTH_AUTO_MODE] ?: false
         )
     }
 
@@ -138,6 +154,34 @@ class CameraPrefsStore(private val context: Context) {
     suspend fun setHiddenFilmPackIds(hiddenIds: Set<String>) {
         context.cameraPrefsDataStore.edit { prefs ->
             prefs[Keys.HIDDEN_FILM_PACK_IDS] = hiddenIds
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setProModeEnabled(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.PRO_MODE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveProPreset(slot: Int, json: String) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            if (slot == 1) {
+                prefs[Keys.PRO_PRESET_C1] = json
+            } else {
+                prefs[Keys.PRO_PRESET_C2] = json
+            }
+        }
+    }
+
+    suspend fun setPhotoBoothAutoMode(auto: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.PHOTO_BOOTH_AUTO_MODE] = auto
         }
     }
 }

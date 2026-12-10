@@ -340,6 +340,7 @@ fun PrintActionButtonsRow(
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -357,18 +358,18 @@ fun PrintActionButtonsRow(
         CircularPrintActionButton(
             icon = Icons.Rounded.Share,
             label = stringResource(R.string.action_share),
-            containerColor = CameraDeckSurface,
-            iconTint = PolaroidPaper,
-            borderColor = CameraBezel,
+            containerColor = colorScheme.surface,
+            iconTint = colorScheme.onSurface,
+            borderColor = colorScheme.outline,
             onClick = onShare,
             testTag = "action_share_button"
         )
         CircularPrintActionButton(
             icon = Icons.Rounded.Download,
             label = stringResource(R.string.action_save),
-            containerColor = CameraDeckSurface,
-            iconTint = PolaroidPaper,
-            borderColor = CameraBezel,
+            containerColor = colorScheme.surface,
+            iconTint = colorScheme.onSurface,
+            borderColor = colorScheme.outline,
             onClick = onSave,
             testTag = "action_save_button"
         )
@@ -385,6 +386,7 @@ private fun CircularPrintActionButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -416,8 +418,8 @@ private fun CircularPrintActionButton(
                 .shadow(
                     elevation = shadowDp,
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.35f),
-                    spotColor = Color.Black.copy(alpha = 0.40f)
+                    ambientColor = Color.Black.copy(alpha = 0.25f),
+                    spotColor = Color.Black.copy(alpha = 0.28f)
                 )
                 .border(1.dp, borderColor, CircleShape)
                 .testTag(testTag)
@@ -437,7 +439,7 @@ private fun CircularPrintActionButton(
             fontSize = 10.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = EtchedLabel,
+            color = colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false
         )

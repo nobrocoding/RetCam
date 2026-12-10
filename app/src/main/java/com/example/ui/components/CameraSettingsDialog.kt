@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.ViewCarousel
@@ -343,6 +344,52 @@ fun CameraSettingsDialog(
                                     disabledCheckedColor = LedAmber.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier.testTag("film_scroller_checkbox_${pack.id}")
+                            )
+                        }
+                    }
+                }
+
+                // 5. About & Affiliation Disclaimer
+                item(key = "setting_about_section") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = LedAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_about_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 19.sp,
+                                color = PolaroidPaper
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = CameraDeckSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, CameraBezel, RoundedCornerShape(14.dp))
+                                .testTag("settings_about_card")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_about_disclaimer),
+                                style = MaterialTheme.typography.bodySmall,
+                                lineHeight = 18.sp,
+                                color = EtchedLabel,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                             )
                         }
                     }

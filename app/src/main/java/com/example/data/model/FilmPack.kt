@@ -40,7 +40,7 @@ data class FilmPack(
 
         val FallbackPlaceholder = FilmPack(
             id = "kodak_funsaver",
-            name = "Kodak FunSaver 800",
+            name = "Fun 800",
             category = "Disposable 35mm"
         )
     }

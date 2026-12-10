@@ -82,4 +82,6 @@
     <string name="settings_customize_scroller_subtitle">Choose which film stocks appear in the carousel and swipe switcher</string>
     <string name="settings_show_all_films">Show All</string>
     <string name="settings_min_one_film">Keep at least 1 film pack enabled</string>
+    <string name="settings_about_title">About</string>
+    <string name="settings_about_disclaimer">Independent app, not affiliated with Polaroid, Kodak, Fujifilm, Ilford, or Eight Shot.</string>
 </resources>

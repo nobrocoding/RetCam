@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -320,8 +321,8 @@ fun CameraScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 22.dp),
+                        .padding(horizontal = 22.dp)
+                        .padding(bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -366,14 +367,17 @@ fun CameraScreen(
                                 modifier = Modifier.align(Alignment.TopCenter)
                             ) {
                                 TopRainbowStripe()
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = stringResource(R.string.brand_header),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 13.sp,
-                                    letterSpacing = 4.2.sp,
-                                    color = EtchedLabel
+                                    lineHeight = 16.sp,
+                                    letterSpacing = 4.6.sp,
+                                    color = EtchedLabel,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
@@ -386,6 +390,7 @@ fun CameraScreen(
                                 },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
+                                    .padding(top = 4.dp)
                                     .size(48.dp)
                                     .testTag("camera_settings_button")
                             ) {
@@ -397,16 +402,17 @@ fun CameraScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         // Active film stock label rendered cleanly on the cream body (no secondary box; tap or swipe left/right)
                         Box(
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(50))
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.openFilmPackSheet()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 5.dp)
                                 .testTag("active_film_label_above_viewfinder"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -423,11 +429,11 @@ fun CameraScreen(
                             ) { pack ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(5.dp)
+                                            .size(5.5.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 if (pack.isPhotoBooth) LedAmber
@@ -442,9 +448,10 @@ fun CameraScreen(
                                         },
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.5.sp,
-                                        letterSpacing = 1.sp,
-                                        color = HandwritingInk.copy(alpha = 0.85f),
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        letterSpacing = 1.1.sp,
+                                        color = HandwritingInk.copy(alpha = 0.86f),
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -473,7 +480,7 @@ fun CameraScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         val maxAllowedWidth = minOf(maxWidth, 400.dp)
@@ -1380,17 +1387,52 @@ private fun AspectFormatCircleButton(
     isPhotoBoothLocked: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.91f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "aspect_button_scale"
+    )
+    val shadowDp by animateDpAsState(
+        targetValue = when {
+            !enabled -> 1.dp
+            isPressed -> 2.dp
+            else -> 7.dp
+        },
+        animationSpec = tween(durationMillis = 100),
+        label = "aspect_button_shadow"
+    )
+
     val displayFormat = if (isPhotoBoothLocked) AspectFormat.PHOTO_BOOTH_STRIP else aspectFormat
-    val contentTint = if (enabled) HandwritingInk else EtchedLabel.copy(alpha = 0.55f)
+    val contentTint = if (enabled) HandwritingInk else EtchedLabel.copy(alpha = 0.52f)
 
     Surface(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = CircleShape,
-        color = if (enabled) PureWhite else CameraBodyCream,
-        shadowElevation = if (enabled) 5.dp else 1.dp,
+        color = Color.Transparent,
         modifier = Modifier
-            .size(52.dp)
+            .size(54.dp)
+            .scale(scale)
+            .shadow(
+                elevation = shadowDp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.18f)
+            )
+            .clip(CircleShape)
+            .background(
+                if (enabled) {
+                    Brush.verticalGradient(listOf(PureWhite, Color(0xFFF3F1EC)))
+                } else {
+                    Brush.verticalGradient(listOf(CameraBodyCream, CameraBodyCream))
+                }
+            )
             .border(1.dp, CameraCreamBorder, CircleShape)
             .testTag("frame_toggle_button")
     ) {
@@ -1434,13 +1476,38 @@ private fun TactileWhiteCircleButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.91f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "tactile_button_scale"
+    )
+    val shadowDp by animateDpAsState(
+        targetValue = if (isPressed) 2.dp else 7.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "tactile_button_shadow"
+    )
+
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = CircleShape,
-        color = PureWhite,
-        shadowElevation = 5.dp,
+        color = Color.Transparent,
         modifier = Modifier
-            .size(52.dp)
+            .size(54.dp)
+            .scale(scale)
+            .shadow(
+                elevation = shadowDp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.18f)
+            )
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(PureWhite, Color(0xFFF3F1EC))))
             .border(1.dp, CameraCreamBorder, CircleShape)
             .testTag(testTag)
     ) {
@@ -1462,19 +1529,42 @@ private fun GalleryCircularShortcut(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "gallery_button_scale"
+    )
+    val shadowDp by animateDpAsState(
+        targetValue = if (isPressed) 2.dp else 7.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "gallery_button_shadow"
+    )
+
     Box(
         modifier = Modifier
-            .size(58.dp)
+            .size(60.dp)
+            .scale(scale)
             .testTag("gallery_shortcut_button"),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             onClick = onClick,
+            interactionSource = interactionSource,
             shape = CircleShape,
             color = PureWhite,
-            shadowElevation = 5.dp,
             modifier = Modifier
                 .size(56.dp)
+                .shadow(
+                    elevation = shadowDp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.16f),
+                    spotColor = Color.Black.copy(alpha = 0.18f)
+                )
                 .border(1.dp, CameraCreamBorder, CircleShape)
         ) {
             Box(
@@ -1513,14 +1603,17 @@ private fun GalleryCircularShortcut(
                     .clip(CircleShape)
                     .background(CameraBodyDark)
                     .border(1.5.dp, CameraBodyCream, CircleShape)
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                    .padding(horizontal = 5.5.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = totalPrintsCount.toString(),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 9.sp,
+                    lineHeight = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = PureWhite
+                    color = PureWhite,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -1535,22 +1628,38 @@ private fun RedTactileShutterButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
+    val domeScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.89f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessHigh
         ),
         label = "red_shutter_scale"
     )
+    val collarShadow by animateDpAsState(
+        targetValue = if (isPressed && enabled) 4.dp else 10.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "red_shutter_collar_shadow"
+    )
+    val domeShadow by animateDpAsState(
+        targetValue = if (isPressed && enabled) 1.dp else 5.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "red_shutter_dome_shadow"
+    )
 
     // Raised tactile white collar surrounding the iconic large red circular shutter button
     Box(
         modifier = Modifier
-            .size(82.dp)
-            .shadow(elevation = 8.dp, shape = CircleShape, clip = false)
+            .size(84.dp)
+            .shadow(
+                elevation = collarShadow,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.22f),
+                spotColor = Color.Black.copy(alpha = 0.24f),
+                clip = false
+            )
             .clip(CircleShape)
-            .background(PureWhite)
+            .background(Brush.verticalGradient(listOf(PureWhite, Color(0xFFEFEDE7))))
             .border(1.5.dp, CameraCreamBorder, CircleShape)
             .padding(6.dp)
             .clickable(
@@ -1565,20 +1674,31 @@ private fun RedTactileShutterButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .scale(scale)
+                .scale(domeScale)
+                .shadow(
+                    elevation = domeShadow,
+                    shape = CircleShape,
+                    ambientColor = ShutterRed.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.28f)
+                )
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         colors = when {
                             isEmpty -> listOf(Color(0xFF7D7B78), Color(0xFF5A5855))
                             isPressed -> listOf(ShutterRedPressed, Color(0xFF8F1E16))
-                            else -> listOf(Color(0xFFEF4B3F), ShutterRed)
+                            else -> listOf(Color(0xFFF25246), ShutterRed, Color(0xFFB8291F))
                         }
                     )
                 )
                 .border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = 0.25f),
+                    width = 1.2.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.34f),
+                            Color.Black.copy(alpha = 0.14f)
+                        )
+                    ),
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
@@ -1588,8 +1708,11 @@ private fun RedTactileShutterButton(
                     text = "LOAD",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = PureWhite
+                    color = PureWhite,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

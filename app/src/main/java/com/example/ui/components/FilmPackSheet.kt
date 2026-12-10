@@ -1,9 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +64,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -254,6 +262,7 @@ private fun FilmPacksCarouselContent(
     val isFocusedLoaded = focusedPack.id == loadedPackId
 
     val carouselState = rememberLazyListState()
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = carouselState)
     LaunchedEffect(selectedCategory, loadedPackId) {
         val loadedIndex = visiblePacks.indexOfFirst { it.id == loadedPackId }
         if (loadedIndex >= 0) {
@@ -267,10 +276,10 @@ private fun FilmPacksCarouselContent(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Horizontal category filter pills for browsing all 23 packs effortlessly
+        // Horizontal category filter pills
         if (categories.size > 1) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                contentPadding = PaddingValues(horizontal = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -281,7 +290,10 @@ private fun FilmPacksCarouselContent(
                         label = {
                             Text(
                                 text = "All (${filmPacks.size})",
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -299,7 +311,10 @@ private fun FilmPacksCarouselContent(
                         label = {
                             Text(
                                 text = category,
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -311,14 +326,16 @@ private fun FilmPacksCarouselContent(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        // Horizontal carousel of Polaroid preview cards
+        // Horizontal carousel of Polaroid preview cards with smooth snap fling and breathing room
         LazyRow(
             state = carouselState,
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            flingBehavior = snapFlingBehavior,
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("film_packs_carousel")
@@ -343,7 +360,7 @@ private fun FilmPacksCarouselContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Pack name + description below carousel
         Column(
@@ -351,7 +368,7 @@ private fun FilmPacksCarouselContent(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -362,6 +379,7 @@ private fun FilmPacksCarouselContent(
                     text = focusedPack.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    lineHeight = 22.sp,
                     color = PolaroidPaper,
                     maxLines = 2,
                     softWrap = true,
@@ -369,16 +387,21 @@ private fun FilmPacksCarouselContent(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = CameraDeckSurface
+                    shape = CircleShape,
+                    color = CameraDeckSurface,
+                    modifier = Modifier.border(1.dp, CameraBezel, CircleShape)
                 ) {
                     Text(
                         text = focusedPack.category.uppercase(Locale.US),
-                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
                         color = EtchedLabel,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -386,29 +409,47 @@ private fun FilmPacksCarouselContent(
             Text(
                 text = describeFilmPack(focusedPack),
                 style = MaterialTheme.typography.bodyMedium,
+                lineHeight = 20.sp,
                 color = EtchedLabel,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 6.dp)
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             if (!isFocusedLoaded) {
+                val ctaInteraction = remember { MutableInteractionSource() }
+                val ctaPressed by ctaInteraction.collectIsPressedAsState()
+                val ctaScale by animateFloatAsState(
+                    targetValue = if (ctaPressed) 0.96f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    ),
+                    label = "load_pack_cta_scale"
+                )
                 Button(
                     onClick = { onLoadPack(focusedPack) },
+                    interactionSource = ctaInteraction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = LoadedBadgeYellow,
                         contentColor = CameraBodyDark
                     ),
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .height(46.dp)
+                        .fillMaxWidth(0.80f)
+                        .height(48.dp)
+                        .graphicsLayer {
+                            scaleX = ctaScale
+                            scaleY = ctaScale
+                        }
                         .testTag("load_film_pack_button")
                 ) {
                     Text(
                         text = "${stringResource(R.string.load_pack_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
+                        lineHeight = 16.sp,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -417,15 +458,19 @@ private fun FilmPacksCarouselContent(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = CameraDeckSurface,
-                    modifier = Modifier.border(1.dp, LoadedBadgeYellow.copy(alpha = 0.6f), RoundedCornerShape(50))
+                    modifier = Modifier.border(1.dp, LoadedBadgeYellow.copy(alpha = 0.65f), RoundedCornerShape(50))
                 ) {
                     Text(
                         text = "CURRENTLY LOADED",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        letterSpacing = 1.sp,
                         fontWeight = FontWeight.Bold,
                         color = LoadedBadgeYellow,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }
             }
@@ -442,17 +487,44 @@ private fun CarouselPolaroidPreviewCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val cardScale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.93f
+            isFocused -> 1f
+            else -> 0.955f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "carousel_card_scale"
+    )
+    val cardElevation by animateDpAsState(
+        targetValue = when {
+            isPressed -> 4.dp
+            isFocused -> 14.dp
+            else -> 6.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "carousel_card_elevation"
+    )
     val borderColor = when {
         isLoaded -> LoadedBadgeYellow
-        isFocused -> PolaroidPaper.copy(alpha = 0.72f)
+        isFocused -> PolaroidPaper.copy(alpha = 0.78f)
         else -> Color(0xFFDAD5CA)
     }
 
     Box(
         modifier = Modifier
-            .width(172.dp)
+            .width(176.dp)
             .aspectRatio(POLAROID_ASPECT_RATIO)
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(6.dp))
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
+            .shadow(elevation = cardElevation, shape = RoundedCornerShape(6.dp))
             .clip(RoundedCornerShape(6.dp))
             .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
             .border(
@@ -460,7 +532,11 @@ private fun CarouselPolaroidPreviewCard(
                 color = borderColor,
                 shape = RoundedCornerShape(6.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
             .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
             .testTag("film_pack_item_${pack.id}")
     ) {
@@ -524,24 +600,29 @@ private fun CarouselPolaroidPreviewCard(
                     }
                 }
 
-                // Yellow "LOADED" badge on active pack
+                // Crisp yellow "LOADED" pill badge anchored cleanly inside top-right corner
                 if (isLoaded) {
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
+                        shape = CircleShape,
                         color = LoadedBadgeYellow,
+                        shadowElevation = 3.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(7.dp)
+                            .padding(8.dp)
+                            .border(0.75.dp, CameraBodyDark.copy(alpha = 0.22f), CircleShape)
                             .testTag("loaded_pack_badge")
                     ) {
                         Text(
                             text = stringResource(R.string.loaded_badge),
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            letterSpacing = 0.8.sp,
+                            fontSize = 8.5.sp,
+                            lineHeight = 11.sp,
+                            letterSpacing = 0.9.sp,
                             color = CameraBodyDark,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -551,14 +632,16 @@ private fun CarouselPolaroidPreviewCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .padding(top = 4.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = pack.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        lineHeight = 17.sp,
                         color = HandwritingInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -566,7 +649,9 @@ private fun CarouselPolaroidPreviewCard(
                     Text(
                         text = pack.category.uppercase(Locale.US),
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 8.sp,
+                        fontSize = 8.5.sp,
+                        lineHeight = 11.sp,
+                        letterSpacing = 0.5.sp,
                         color = PaperMutedInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

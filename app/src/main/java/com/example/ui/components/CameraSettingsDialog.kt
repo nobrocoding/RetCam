@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -112,14 +111,15 @@ fun CameraSettingsDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 12.dp),
+                    .padding(horizontal = 22.dp)
+                    .padding(bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineSmall,
+                    lineHeight = 28.sp,
                     color = PolaroidPaper
                 )
                 TextButton(
@@ -129,6 +129,7 @@ fun CameraSettingsDialog(
                     Text(
                         text = stringResource(R.string.keep_in_gallery),
                         style = MaterialTheme.typography.labelLarge,
+                        lineHeight = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = LedAmber
                     )
@@ -137,11 +138,11 @@ fun CameraSettingsDialog(
 
             LazyColumn(
                 contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
+                    start = 22.dp,
+                    end = 22.dp,
                     bottom = 28.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 580.dp)
@@ -296,18 +297,21 @@ fun CameraSettingsDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
                                     text = pack.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
+                                    lineHeight = 19.sp,
                                     color = if (isVisible) PolaroidPaper else EtchedLabel,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -316,6 +320,8 @@ fun CameraSettingsDialog(
                                     text = pack.category.uppercase(Locale.US),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    letterSpacing = 0.5.sp,
                                     color = EtchedLabel.copy(alpha = if (isVisible) 0.9f else 0.55f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -386,18 +392,24 @@ private fun SettingsToggleCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = PolaroidPaper
+                    lineHeight = 19.sp,
+                    color = PolaroidPaper,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = EtchedLabel
+                    lineHeight = 17.sp,
+                    color = EtchedLabel,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

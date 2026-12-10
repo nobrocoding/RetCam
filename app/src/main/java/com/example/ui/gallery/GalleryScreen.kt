@@ -1,8 +1,11 @@
 package com.example.ui.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -10,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -266,7 +271,7 @@ fun GalleryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 14.dp)
                         .padding(top = 10.dp, bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -294,6 +299,7 @@ fun GalleryScreen(
                                 text = stringResource(R.string.back_to_camera),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                lineHeight = 18.sp,
                                 color = HandwritingInk,
                                 maxLines = 1,
                                 softWrap = false
@@ -302,8 +308,8 @@ fun GalleryScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(end = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(end = 2.dp)
                         ) {
                             Text(
                                 text = if (uiState.isViewingRecycleBin) {
@@ -313,6 +319,8 @@ fun GalleryScreen(
                                 },
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.5.sp,
+                                lineHeight = 13.sp,
+                                letterSpacing = 0.6.sp,
                                 color = PaperMutedInk,
                                 maxLines = 1,
                                 softWrap = false,
@@ -520,20 +528,56 @@ private fun RecycleBinPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isViewingRecycleBin) CameraBodyDark else PureWhite
-    val borderColor = if (isViewingRecycleBin) CameraBodyDark else CameraCreamBorder
-    val iconTint = when {
-        isViewingRecycleBin -> LedAmber
-        deletedPrintsCount > 0 -> ShutterRed
-        else -> HandwritingInk.copy(alpha = 0.72f)
-    }
-    val textColor = if (isViewingRecycleBin) PolaroidPaper else HandwritingInk
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "recycle_pill_scale"
+    )
+    val shadowElevation by animateDpAsState(
+        targetValue = when {
+            isViewingRecycleBin || isPressed -> 0.dp
+            else -> 2.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "recycle_pill_shadow"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isViewingRecycleBin) CameraBodyDark else PureWhite,
+        animationSpec = tween(durationMillis = 180),
+        label = "recycle_pill_container"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isViewingRecycleBin) CameraBodyDark else CameraCreamBorder,
+        animationSpec = tween(durationMillis = 180),
+        label = "recycle_pill_border"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            isViewingRecycleBin -> LedAmber
+            deletedPrintsCount > 0 -> ShutterRed
+            else -> HandwritingInk.copy(alpha = 0.72f)
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "recycle_pill_icon"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isViewingRecycleBin) PolaroidPaper else HandwritingInk,
+        animationSpec = tween(durationMillis = 180),
+        label = "recycle_pill_text"
+    )
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .clickable(
+                interactionSource = interactionSource,
+                indication = null,
                 role = Role.Button,
                 onClick = onClick
             )
@@ -542,13 +586,17 @@ private fun RecycleBinPillButton(
     ) {
         Row(
             modifier = Modifier
-                .shadow(if (isViewingRecycleBin) 0.dp else 1.5.dp, CircleShape)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .shadow(shadowElevation, CircleShape)
                 .clip(CircleShape)
                 .background(containerColor)
                 .border(1.dp, borderColor, CircleShape)
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+                .padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.DeleteOutline,
@@ -557,12 +605,13 @@ private fun RecycleBinPillButton(
                     else R.string.recycle_bin_pill_desc
                 ),
                 tint = iconTint,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = deletedPrintsCount.toString(),
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 11.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
                 maxLines = 1,
@@ -734,6 +783,7 @@ private fun RecycleBinPrintRow(
                     text = print.filmPackName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    lineHeight = 18.sp,
                     color = PolaroidPaper,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -747,6 +797,7 @@ private fun RecycleBinPrintRow(
                         text = formatTileDate(print.createdAt),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         color = EtchedLabel,
                         maxLines = 1,
                         softWrap = false
@@ -759,11 +810,12 @@ private fun RecycleBinPrintRow(
                             text = daysLabel.uppercase(Locale.US),
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 9.5.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = LedAmber,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }

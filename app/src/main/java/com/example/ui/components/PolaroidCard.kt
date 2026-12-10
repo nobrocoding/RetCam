@@ -1,9 +1,16 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,10 +33,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -212,20 +221,23 @@ fun PolaroidPrintCard(
                 )
             }
 
-            // Classic Polaroid bottom chin: film stock name + capture date + bottom-right credit line
-            Box(
+            // Classic Polaroid bottom chin: film stock name + capture date cleanly separated from credit line
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(top = if (isPhotoBooth) 3.dp else 5.dp)
+                    .padding(
+                        top = if (isPhotoBooth) 4.dp else 7.dp,
+                        start = 2.dp,
+                        end = 2.dp
+                    ),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 if (isPhotoBooth) {
                     Column(
                         modifier = Modifier
-                            .align(Alignment.Center)
                             .fillMaxWidth()
-                            .padding(horizontal = 2.dp)
-                            .padding(bottom = 10.dp),
+                            .weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
@@ -256,10 +268,8 @@ fun PolaroidPrintCard(
                 } else {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.Center)
                             .fillMaxWidth()
-                            .padding(horizontal = 2.dp)
-                            .padding(bottom = 12.dp),
+                            .weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -267,8 +277,8 @@ fun PolaroidPrintCard(
                             text = filmPackName.uppercase(Locale.US),
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 9.5.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
                             letterSpacing = 0.9.sp,
                             color = PaperMutedInk,
                             maxLines = 2,
@@ -279,8 +289,8 @@ fun PolaroidPrintCard(
                         Text(
                             text = formatShortDate(createdAt),
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 8.5.sp,
-                            lineHeight = 11.sp,
+                            fontSize = 9.sp,
+                            lineHeight = 12.sp,
                             color = PaperMutedInk.copy(alpha = 0.78f),
                             maxLines = 1,
                             softWrap = false
@@ -293,8 +303,8 @@ fun PolaroidPrintCard(
                     text = stringResource(R.string.polaroid_credit_line),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Normal,
-                    fontSize = if (isPhotoBooth) 5.sp else 6.8.sp,
-                    lineHeight = if (isPhotoBooth) 6.sp else 8.sp,
+                    fontSize = if (isPhotoBooth) 5.2.sp else 7.sp,
+                    lineHeight = if (isPhotoBooth) 6.5.sp else 9.sp,
                     letterSpacing = 0.15.sp,
                     color = CameraBodyDark.copy(alpha = 0.50f),
                     textAlign = TextAlign.End,
@@ -302,8 +312,7 @@ fun PolaroidPrintCard(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(horizontal = 2.dp)
+                        .fillMaxWidth()
                         .testTag("polaroid_credit_line")
                 )
             }
@@ -367,16 +376,40 @@ private fun CircularPrintActionButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.91f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "print_action_scale"
+    )
+    val shadowDp by animateDpAsState(
+        targetValue = if (isPressed) 1.dp else 6.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "print_action_shadow"
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Surface(
             onClick = onClick,
+            interactionSource = interactionSource,
             shape = CircleShape,
             color = containerColor,
             modifier = Modifier
                 .size(54.dp)
+                .scale(scale)
+                .shadow(
+                    elevation = shadowDp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.40f)
+                )
                 .border(1.dp, borderColor, CircleShape)
                 .testTag(testTag)
         ) {
@@ -391,7 +424,10 @@ private fun CircularPrintActionButton(
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 10.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.Medium,
             color = EtchedLabel,
             maxLines = 1,
             softWrap = false

@@ -1,9 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -19,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -102,10 +110,33 @@ fun SevenSegmentLedCounter(
     val litColor = baseLitColor.copy(alpha = ledBrightness.coerceIn(0f, 1f))
     val dimColor = Color(0xFF2B251B)
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "led_counter_scale"
+    )
+    val shadowDp by animateDpAsState(
+        targetValue = if (isPressed) 2.dp else 7.dp,
+        animationSpec = tween(durationMillis = 100),
+        label = "led_counter_shadow"
+    )
+
     Box(
         modifier = modifier
             .size(58.dp)
-            .shadow(elevation = 6.dp, shape = CircleShape, clip = false)
+            .scale(scale)
+            .shadow(
+                elevation = shadowDp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.25f),
+                spotColor = Color.Black.copy(alpha = 0.30f),
+                clip = false
+            )
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
@@ -115,11 +146,16 @@ fun SevenSegmentLedCounter(
             .border(
                 width = 2.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF43434A), Color(0xFF1A1A1C))
+                    colors = listOf(Color(0xFF474750), Color(0xFF18181A))
                 ),
                 shape = CircleShape
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .semantics { contentDescription = "$contentDesc: $settledDigit" }
             .padding(12.dp)
             .testTag("shot_counter_button"),

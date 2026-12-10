@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,15 +99,23 @@ fun PolaroidPrintCard(
     aspectFormat: AspectFormat = AspectFormat.SQUARE_1_1,
     pendingBitmap: Bitmap? = null
 ) {
-    val clampedProgress = developmentProgress.coerceIn(0f, 1f)
+    val clampedTarget = developmentProgress.coerceIn(0f, 1f)
+    // Frame-level smoothing eliminates discrete timer/shake jumps during the 10-second chemical reveal
+    val smoothProgress by animateFloatAsState(
+        targetValue = clampedTarget,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "polaroid_dev_smooth"
+    )
+    // Organic S-curve mirrors real instant-film opacifier clearing (slow start -> rich mid-rise -> gentle finish)
+    val easedReveal = smoothProgress * smoothProgress * (3f - 2f * smoothProgress)
     val context = LocalContext.current
 
-    // Emulsion emerges from low-saturation milky haze to rich graded instant film
-    val emulsionColorFilter = remember(clampedProgress) {
-        if (clampedProgress >= 0.99f) {
+    // Emulsion emerges gradually from muted, low-saturation haze to full graded instant film
+    val emulsionColorFilter = remember(easedReveal) {
+        if (easedReveal >= 0.992f) {
             null
         } else {
-            val sat = (0.12f + clampedProgress * 0.88f).coerceIn(0f, 1f)
+            val sat = (0.08f + easedReveal * 0.92f).coerceIn(0f, 1f)
             val matrix = ColorMatrix().apply { setToSaturation(sat) }
             ColorFilter.colorMatrix(matrix)
         }
@@ -155,7 +164,7 @@ fun PolaroidPrintCard(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(File(imagePath))
-                            .crossfade(220)
+                            .crossfade(420)
                             .build(),
                         contentDescription = "Instant print captured with $filmPackName",
                         contentScale = ContentScale.Crop,
@@ -163,7 +172,7 @@ fun PolaroidPrintCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = (0.16f + clampedProgress * 0.84f).coerceIn(0f, 1f)
+                                alpha = (0.10f + easedReveal * 0.90f).coerceIn(0f, 1f)
                             }
                     )
                 } else if (pendingBitmap != null && !pendingBitmap.isRecycled) {
@@ -175,33 +184,33 @@ fun PolaroidPrintCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = (0.14f + clampedProgress * 0.45f).coerceIn(0f, 0.55f)
+                                alpha = (0.08f + easedReveal * 0.44f).coerceIn(0f, 0.52f)
                             }
                     )
                 }
 
-                // Milky / washed-out instant-film opacifier veil that gradually clears
-                if (clampedProgress < 0.995f) {
-                    val milkyOpacity = (1f - clampedProgress) * (1f - clampedProgress * 0.25f)
+                // Milky instant-film opacifier veil that gradually clears along the chemical S-curve
+                if (easedReveal < 0.996f) {
+                    val inv = 1f - easedReveal
+                    val milkyOpacity = inv * (0.78f + inv * 0.22f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        MilkyDevelopTop.copy(alpha = (milkyOpacity * 0.96f).coerceIn(0f, 0.96f)),
-                                        MilkyDevelopBottom.copy(alpha = (milkyOpacity * 0.90f).coerceIn(0f, 0.90f))
+                                        MilkyDevelopTop.copy(alpha = (milkyOpacity * 0.97f).coerceIn(0f, 0.97f)),
+                                        MilkyDevelopBottom.copy(alpha = (milkyOpacity * 0.91f).coerceIn(0f, 0.91f))
                                     )
                                 )
                             )
                     )
-                    // Subtle warm-white washed-out emulsion bloom
+                    // Subtle warm-white chemical wash that lifts smoothly in the final half of development
+                    val bloomAlpha = (inv * inv * 0.38f).coerceIn(0f, 0.38f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Color(0xFFF3F4F2).copy(alpha = (milkyOpacity * 0.34f).coerceIn(0f, 0.34f))
-                            )
+                            .background(Color(0xFFF3F4F2).copy(alpha = bloomAlpha))
                     )
                 }
 

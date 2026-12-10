@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -20,7 +21,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -90,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -1743,26 +1747,53 @@ private fun EjectionDevelopScreen(
     val dismissDragY = remember(state.sessionKey) { Animatable(0f) }
 
     val ejectProgress = remember(state.sessionKey) { Animatable(0f) }
+    val ejectSettleScale = remember(state.sessionKey) { Animatable(0.94f) }
     LaunchedEffect(state.sessionKey) {
-        ejectProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
-        )
+        // Realistic motorized roller ejection: quick initial motor grab -> steady feed -> soft roller stop
+        launch {
+            ejectProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 920,
+                    easing = CubicBezierEasing(0.18f, 0.88f, 0.24f, 1.0f)
+                )
+            )
+        }
+        launch {
+            ejectSettleScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 260f
+                )
+            )
+        }
     }
 
     val shakeWobble = remember { Animatable(0f) }
     LaunchedEffect(state.shakePulseCount) {
         if (state.shakePulseCount > 0) {
-            shakeWobble.animateTo(3.0f, tween(55))
-            shakeWobble.animateTo(-2.6f, tween(65))
-            shakeWobble.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+            shakeWobble.animateTo(3.0f, tween(55, easing = FastOutSlowInEasing))
+            shakeWobble.animateTo(-2.4f, tween(65, easing = FastOutSlowInEasing))
+            shakeWobble.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
         }
     }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val isFullyDeveloped = state.developmentProgress >= 0.995f && !state.isProcessingGpu
-    val percent = (state.developmentProgress * 100f).roundToInt().coerceIn(0, 100)
+    val smoothProgress by animateFloatAsState(
+        targetValue = state.developmentProgress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "eject_dev_progress"
+    )
+    val percent = (smoothProgress * 100f).roundToInt().coerceIn(0, 100)
 
     Column(
         modifier = Modifier
@@ -1862,7 +1893,7 @@ private fun EjectionDevelopScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Horizontal ejection slot
+            // Horizontal ejection slot with recessed mechanical lip
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
@@ -1872,19 +1903,25 @@ private fun EjectionDevelopScreen(
                     .border(1.5.dp, CameraBezel, RoundedCornerShape(50))
             )
 
-            // Polaroid print (or 1x4 vertical Photo Booth strip) sliding down out of the slot
+            // Slot-clipped bay so the Polaroid physically slides out from inside the ejection slot
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val slideOffsetY = ((1f - ejectProgress.value) * -520f).roundToInt()
                 val printFormat = state.print.resolvedAspectFormat
                 val maxCardW = minOf(maxWidth * 0.92f, 360.dp)
                 val heightBoundW = maxHeight * printFormat.frameAspectRatio
                 val fittedW = minOf(maxCardW, heightBoundW)
+
+                val containerHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+                val travelPx = (containerHeightPx * 0.95f).coerceAtLeast(360f)
+                val slideOffsetY = ((1f - ejectProgress.value) * -travelPx).roundToInt()
+                val entranceTilt = (1f - ejectProgress.value) * -1.4f
+                val cardAlpha = (0.35f + ejectProgress.value * 0.65f).coerceIn(0f, 1f)
 
                 PolaroidPrintCard(
                     imagePath = state.print.imagePath,
@@ -1897,48 +1934,79 @@ private fun EjectionDevelopScreen(
                         .width(fittedW)
                         .offset { IntOffset(0, slideOffsetY) }
                         .graphicsLayer {
-                            rotationZ = shakeWobble.value
+                            rotationZ = shakeWobble.value + entranceTilt
+                            scaleX = ejectSettleScale.value
+                            scaleY = ejectSettleScale.value
+                            alpha = cardAlpha
                         }
+                )
+
+                // Soft under-slot emergence shadow that fades as the print clears the rollers
+                val slotShadowAlpha = ((1f - ejectProgress.value) * 0.55f + 0.12f).coerceIn(0f, 0.67f)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(0.92f)
+                        .height(18.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    CameraBodyDark.copy(alpha = slotShadowAlpha),
+                                    Color.Transparent
+                                )
+                            )
+                        )
                 )
             }
 
-            // Bottom status ("Shake to develop faster") + Delete / Share / Save once developed
-            Column(
+            // Smooth crossfade + rise from "Shake to develop faster" into Delete / Share / Save
+            AnimatedContent(
+                targetState = isFullyDeveloped,
+                transitionSpec = {
+                    (fadeIn(tween(320, easing = FastOutSlowInEasing)) +
+                        slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it / 4 }) togetherWith
+                        (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 5 })
+                },
+                label = "eject_bottom_controls",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 400.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (!isFullyDeveloped) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .widthIn(max = 400.dp)
+            ) { developed ->
+                if (!developed) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Vibration,
-                            contentDescription = null,
-                            tint = LedAmber,
-                            modifier = Modifier.size(18.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Vibration,
+                                contentDescription = null,
+                                tint = LedAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "${stringResource(R.string.developing_hint)} · $percent%",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = PolaroidPaper,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { smoothProgress },
+                            color = LedAmber,
+                            trackColor = CameraSurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .height(4.dp)
+                                .clip(CircleShape)
                         )
-                        Text(
-                            text = "${stringResource(R.string.developing_hint)} · $percent%",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PolaroidPaper,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
-                    LinearProgressIndicator(
-                        progress = { state.developmentProgress },
-                        color = LedAmber,
-                        trackColor = CameraSurfaceElevated,
-                        modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
                 } else {
                     PrintActionButtonsRow(
                         onDelete = { showDeleteConfirm = true },

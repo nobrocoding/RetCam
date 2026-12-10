@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,155 +75,192 @@ fun FilmCartridgeSwapOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current
-    val slideDistancePx = with(density) { 290.dp.toPx() }
-
-    val backdropAlpha = remember(swapState.eventId) { Animatable(0f) }
-    val oldOffsetX = remember(swapState.eventId) { Animatable(0f) }
-    val oldOffsetY = remember(swapState.eventId) { Animatable(0f) }
-    val oldRotation = remember(swapState.eventId) { Animatable(0f) }
-    val oldAlpha = remember(swapState.eventId) { Animatable(1f) }
-
-    val newOffsetX = remember(swapState.eventId) { Animatable(slideDistancePx) }
-    val newOffsetY = remember(swapState.eventId) { Animatable(with(density) { 28.dp.toPx() }) }
-    val newScale = remember(swapState.eventId) { Animatable(0.92f) }
-    val newAlpha = remember(swapState.eventId) { Animatable(0f) }
-    val lockFlashAlpha = remember(swapState.eventId) { Animatable(0f) }
-
-    var isLockedIn by remember(swapState.eventId) { mutableStateOf(false) }
-
-    LaunchedEffect(swapState.eventId) {
-        // Phase 1: Bay opens + latch release sound + old cartridge ejects out to left-bottom
-        onLatchRelease()
-        launch { backdropAlpha.animateTo(0.84f, tween(130)) }
-
-        launch {
-            oldOffsetX.animateTo(-slideDistancePx, tween(300, easing = FastOutLinearInEasing))
-        }
-        launch {
-            oldOffsetY.animateTo(with(density) { 36.dp.toPx() }, tween(300, easing = FastOutLinearInEasing))
-        }
-        launch {
-            oldRotation.animateTo(-6.5f, tween(300))
-        }
-        launch {
-            delay(120L)
-            oldAlpha.animateTo(0f, tween(180))
-        }
-
-        delay(230L)
-
-        // Phase 2: New cartridge slides in from right and snaps solidly into the camera bay
-        launch { newAlpha.animateTo(1f, tween(110)) }
-        launch {
-            newOffsetY.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-        }
-        launch {
-            newOffsetX.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.68f,
-                    stiffness = 460f
-                )
-            )
-        }
-        launch {
-            newScale.animateTo(
-                targetValue = 1.03f,
-                animationSpec = tween(180, easing = FastOutSlowInEasing)
-            )
-            newScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessHigh
-                )
-            )
-        }
-
-        // Exact snap-in moment: solid cartridge clunk + haptic thud + lock LED flash
-        delay(175L)
-        isLockedIn = true
-        onCartridgeSnap()
-        launch {
-            lockFlashAlpha.snapTo(0.95f)
-            lockFlashAlpha.animateTo(0f, tween(320))
-        }
-
-        // Phase 3: Hold loaded cartridge badge briefly so user reads the pack, then retract cleanly
-        delay(420L)
-        launch { newAlpha.animateTo(0f, tween(210)) }
-        launch { newScale.animateTo(0.94f, tween(210)) }
-        backdropAlpha.animateTo(0f, tween(210))
-        onFinished()
-    }
-
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(PolaroidSlotBlack.copy(alpha = backdropAlpha.value))
             .testTag("film_cartridge_swap_overlay"),
         contentAlignment = Alignment.Center
     ) {
-        // Subtle inner cartridge bay rails
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.86f)
-                .height(148.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .border(
-                    width = 1.dp,
-                    color = CameraBezel.copy(alpha = backdropAlpha.value * 0.7f),
-                    shape = RoundedCornerShape(14.dp)
-                )
-        )
+        val density = LocalDensity.current
+        val slideDistancePx = with(density) { (maxWidth * 1.12f).toPx().coerceAtLeast(280.dp.toPx()) }
+        val unlatchRecoilPx = with(density) { 8.dp.toPx() }
+        val ejectDropPx = with(density) { 26.dp.toPx() }
+        val insertRisePx = with(density) { 16.dp.toPx() }
 
-        // Ejecting old cartridge
-        if (oldAlpha.value > 0.01f) {
-            PolaroidCartridgeCassette(
-                packName = swapState.oldPackName,
-                subtitle = if (swapState.isReloadSamePack) "SPENT CARTRIDGE" else "EJECTING",
-                badgeText = "OUT",
-                badgeColor = EtchedLabel,
-                isLocked = false,
-                lockFlashAlpha = 0f,
-                modifier = Modifier
-                    .fillMaxWidth(0.80f)
-                    .graphicsLayer {
-                        translationX = oldOffsetX.value
-                        translationY = oldOffsetY.value
-                        rotationZ = oldRotation.value
-                        alpha = oldAlpha.value
-                    }
-            )
+        val backdropAlpha = remember(swapState.eventId) { Animatable(0f) }
+        val oldOffsetX = remember(swapState.eventId) { Animatable(0f) }
+        val oldOffsetY = remember(swapState.eventId) { Animatable(0f) }
+        val oldRotation = remember(swapState.eventId) { Animatable(0f) }
+        val oldScale = remember(swapState.eventId) { Animatable(1f) }
+        val oldAlpha = remember(swapState.eventId) { Animatable(1f) }
+
+        val newOffsetX = remember(swapState.eventId) { Animatable(slideDistancePx) }
+        val newOffsetY = remember(swapState.eventId) { Animatable(insertRisePx) }
+        val newRotation = remember(swapState.eventId) { Animatable(2.2f) }
+        val newScale = remember(swapState.eventId) { Animatable(0.95f) }
+        val newAlpha = remember(swapState.eventId) { Animatable(0f) }
+        val lockFlashAlpha = remember(swapState.eventId) { Animatable(0f) }
+
+        var isLockedIn by remember(swapState.eventId) { mutableStateOf(false) }
+
+        LaunchedEffect(swapState.eventId) {
+            // Phase 1: Bay opens + latch release click + subtle unlatch recoil -> smooth slide out left
+            onLatchRelease()
+            launch { backdropAlpha.animateTo(0.84f, tween(160, easing = FastOutSlowInEasing)) }
+
+            val ejectEasing = CubicBezierEasing(0.36f, 0.0f, 0.80f, 0.42f)
+            launch {
+                oldOffsetX.animateTo(unlatchRecoilPx, tween(45, easing = FastOutSlowInEasing))
+                oldOffsetX.animateTo(-slideDistancePx, tween(275, easing = ejectEasing))
+            }
+            launch {
+                delay(35L)
+                oldOffsetY.animateTo(ejectDropPx, tween(275, easing = ejectEasing))
+            }
+            launch {
+                delay(35L)
+                oldRotation.animateTo(-5.0f, tween(275, easing = ejectEasing))
+            }
+            launch {
+                delay(35L)
+                oldScale.animateTo(0.94f, tween(275, easing = ejectEasing))
+            }
+            launch {
+                delay(130L)
+                oldAlpha.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+            }
+
+            delay(210L)
+
+            // Phase 2: New cartridge glides smoothly along rails from the right and snaps home
+            val railSlideEasing = CubicBezierEasing(0.16f, 0.94f, 0.28f, 1.0f)
+            launch { newAlpha.animateTo(1f, tween(140, easing = FastOutSlowInEasing)) }
+            launch {
+                newOffsetX.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 310, easing = railSlideEasing)
+                )
+            }
+            launch {
+                newOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 380f
+                    )
+                )
+            }
+            launch {
+                newRotation.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.80f,
+                        stiffness = 360f
+                    )
+                )
+            }
+            launch {
+                newScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                )
+            }
+
+            // Exact seating moment: cartridge lock clunk + crisp tactile pawl pulse + warm amber lock shimmer
+            delay(230L)
+            isLockedIn = true
+            onCartridgeSnap()
+            launch {
+                newScale.animateTo(1.028f, tween(70, easing = FastOutSlowInEasing))
+                newScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.68f,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+            launch {
+                lockFlashAlpha.snapTo(0.92f)
+                lockFlashAlpha.animateTo(0f, tween(360, easing = FastOutSlowInEasing))
+            }
+
+            // Phase 3: Hold settled loaded cartridge briefly, then gently retract back into the camera body
+            delay(430L)
+            launch { newAlpha.animateTo(0f, tween(230, easing = FastOutSlowInEasing)) }
+            launch { newScale.animateTo(0.95f, tween(230, easing = FastOutSlowInEasing)) }
+            backdropAlpha.animateTo(0f, tween(230, easing = FastOutSlowInEasing))
+            onFinished()
         }
 
-        // Incoming new cartridge snapping into place
-        if (newAlpha.value > 0.01f) {
-            val expBadge = if (swapState.targetShots == 4) "4 STRIP" else "${swapState.targetShots} EXP"
-            PolaroidCartridgeCassette(
-                packName = swapState.newPackName,
-                subtitle = if (isLockedIn) "LOCKED · READY" else swapState.newPackCategory.uppercase(Locale.US),
-                badgeText = expBadge,
-                badgeColor = if (isLockedIn) LedAmber else PolaroidPaper,
-                isLocked = isLockedIn,
-                lockFlashAlpha = lockFlashAlpha.value,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PolaroidSlotBlack.copy(alpha = backdropAlpha.value)),
+            contentAlignment = Alignment.Center
+        ) {
+            // Subtle inner cartridge bay rails that illuminate gently on lock-in
+            val railHighlight = if (isLockedIn) {
+                LedAmber.copy(alpha = (0.35f + lockFlashAlpha.value * 0.45f) * backdropAlpha.value)
+            } else {
+                CameraBezel.copy(alpha = backdropAlpha.value * 0.7f)
+            }
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.80f)
-                    .graphicsLayer {
-                        translationX = newOffsetX.value
-                        translationY = newOffsetY.value
-                        scaleX = newScale.value
-                        scaleY = newScale.value
-                        alpha = newAlpha.value
-                    }
+                    .fillMaxWidth(0.86f)
+                    .height(148.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(
+                        width = 1.dp,
+                        color = railHighlight,
+                        shape = RoundedCornerShape(14.dp)
+                    )
             )
+
+            // Ejecting old cartridge
+            if (oldAlpha.value > 0.01f) {
+                PolaroidCartridgeCassette(
+                    packName = swapState.oldPackName,
+                    subtitle = if (swapState.isReloadSamePack) "SPENT CARTRIDGE" else "EJECTING",
+                    badgeText = "OUT",
+                    badgeColor = EtchedLabel,
+                    isLocked = false,
+                    lockFlashAlpha = 0f,
+                    modifier = Modifier
+                        .fillMaxWidth(0.80f)
+                        .graphicsLayer {
+                            translationX = oldOffsetX.value
+                            translationY = oldOffsetY.value
+                            rotationZ = oldRotation.value
+                            scaleX = oldScale.value
+                            scaleY = oldScale.value
+                            alpha = oldAlpha.value
+                        }
+                )
+            }
+
+            // Incoming new cartridge gliding in and snapping into place
+            if (newAlpha.value > 0.01f) {
+                val expBadge = if (swapState.targetShots == 4) "4 STRIP" else "${swapState.targetShots} EXP"
+                PolaroidCartridgeCassette(
+                    packName = swapState.newPackName,
+                    subtitle = if (isLockedIn) "LOCKED · READY" else swapState.newPackCategory.uppercase(Locale.US),
+                    badgeText = expBadge,
+                    badgeColor = if (isLockedIn) LedAmber else PolaroidPaper,
+                    isLocked = isLockedIn,
+                    lockFlashAlpha = lockFlashAlpha.value,
+                    modifier = Modifier
+                        .fillMaxWidth(0.80f)
+                        .graphicsLayer {
+                            translationX = newOffsetX.value
+                            translationY = newOffsetY.value
+                            rotationZ = newRotation.value
+                            scaleX = newScale.value
+                            scaleY = newScale.value
+                            alpha = newAlpha.value
+                        }
+                )
+            }
         }
     }
 }

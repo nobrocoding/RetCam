@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import com.example.ui.theme.LedAmber
 import com.example.ui.theme.PolaroidSlotBlack
 import com.example.ui.theme.ShutterRed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Tactile black circular 7-segment LED shot counter displaying remaining exposures (8 down to 0)
@@ -61,58 +63,70 @@ fun SevenSegmentLedCounter(
     val settledDigit = count.coerceIn(0, 9)
     // null = all LED segments momentarily dark during cartridge eject/power-cycle
     var displayedDigit by remember { mutableStateOf<Int?>(settledDigit) }
-    var ledBrightness by remember { mutableFloatStateOf(1f) }
+    val ledBrightness = remember { Animatable(1f) }
+    val resetPopScale = remember { Animatable(1f) }
+    var isResetting by remember { mutableStateOf(false) }
 
     LaunchedEffect(settledDigit) {
-        displayedDigit = settledDigit
-        ledBrightness = 1f
+        if (!isResetting) {
+            if (displayedDigit != settledDigit) {
+                // Crisp LED refresh dip when decrementing a shot (e.g. 8 -> 7)
+                ledBrightness.animateTo(0.32f, tween(55, easing = FastOutSlowInEasing))
+                displayedDigit = settledDigit
+                ledBrightness.animateTo(1f, tween(120, easing = FastOutSlowInEasing))
+            } else {
+                displayedDigit = settledDigit
+                ledBrightness.snapTo(1f)
+            }
+        }
     }
 
     LaunchedEffect(flickerTriggerId) {
         if (flickerTriggerId == 0L) return@LaunchedEffect
-        // Phase 1: Old cartridge unlatches -> brief power cut
-        displayedDigit = null
-        ledBrightness = 0f
-        delay(170L)
+        isResetting = true
+        try {
+            // Phase 1: Old cartridge unlatches -> smooth phosphor fade-out
+            ledBrightness.animateTo(0f, tween(110, easing = FastOutSlowInEasing))
+            displayedDigit = null
+            delay(95L)
 
-        // Phase 2: Cartridge rails make contact -> rapid analog LED segment flicker
-        displayedDigit = 8
-        ledBrightness = 0.45f
-        delay(65L)
+            // Phase 2: New cartridge rails engage -> gentle LED self-test pulse on full "8" mask
+            displayedDigit = 8
+            ledBrightness.animateTo(0.62f, tween(65, easing = FastOutSlowInEasing))
+            ledBrightness.animateTo(0.10f, tween(55, easing = FastOutSlowInEasing))
+            ledBrightness.animateTo(0.92f, tween(70, easing = FastOutSlowInEasing))
+            ledBrightness.animateTo(0.08f, tween(55, easing = FastOutSlowInEasing))
 
-        displayedDigit = null
-        ledBrightness = 0f
-        delay(60L)
-
-        displayedDigit = 8
-        ledBrightness = 0.85f
-        delay(75L)
-
-        displayedDigit = null
-        ledBrightness = 0f
-        delay(55L)
-
-        // Phase 3: Cartridge snaps home -> flicker onto target count (8 or 4) and settle brightly
-        displayedDigit = settledDigit
-        ledBrightness = 0.55f
-        delay(60L)
-
-        displayedDigit = null
-        ledBrightness = 0f
-        delay(45L)
-
-        displayedDigit = settledDigit
-        ledBrightness = 1.0f
+            // Phase 3: Cartridge snaps home -> smoothly lock onto target count (8 or 4) with subtle housing pop
+            displayedDigit = settledDigit
+            launch {
+                resetPopScale.animateTo(1.07f, tween(80, easing = FastOutSlowInEasing))
+                resetPopScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+            ledBrightness.animateTo(1.0f, tween(150, easing = FastOutSlowInEasing))
+        } finally {
+            isResetting = false
+            displayedDigit = settledDigit
+            ledBrightness.snapTo(1f)
+            resetPopScale.snapTo(1f)
+        }
     }
 
+    val brightness = ledBrightness.value.coerceIn(0f, 1f)
     val digitForColor = displayedDigit ?: settledDigit
     val baseLitColor = if (digitForColor == 0) ShutterRed else LedAmber
-    val litColor = baseLitColor.copy(alpha = ledBrightness.coerceIn(0f, 1f))
+    val litColor = baseLitColor.copy(alpha = brightness)
     val dimColor = Color(0xFF2B251B)
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.92f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -129,7 +143,7 @@ fun SevenSegmentLedCounter(
     Box(
         modifier = modifier
             .size(58.dp)
-            .scale(scale)
+            .scale(pressScale * resetPopScale.value)
             .shadow(
                 elevation = shadowDp,
                 shape = CircleShape,
@@ -189,17 +203,17 @@ fun SevenSegmentLedCounter(
             val vertH = (digitH - thick * 1.5f) / 2f - gap
 
             fun drawSeg(active: Boolean, x: Float, y: Float, w: Float, h: Float) {
-                if (active && ledBrightness > 0.05f) {
+                if (active && brightness > 0.04f) {
                     // Soft LED halo glow behind lit segment
                     drawRoundRect(
-                        color = baseLitColor.copy(alpha = 0.30f * ledBrightness),
+                        color = baseLitColor.copy(alpha = 0.32f * brightness),
                         topLeft = Offset(x - 2f, y - 2f),
                         size = Size(w + 4f, h + 4f),
                         cornerRadius = CornerRadius(thick, thick)
                     )
                 }
                 drawRoundRect(
-                    color = if (active && ledBrightness > 0.05f) litColor else dimColor,
+                    color = if (active && brightness > 0.04f) litColor else dimColor,
                     topLeft = Offset(x, y),
                     size = Size(w, h),
                     cornerRadius = radius

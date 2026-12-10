@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaActionSound
 import android.media.SoundPool
 import android.util.Log
@@ -26,9 +27,23 @@ import kotlin.random.Random
 class RetCamSoundEngine(context: Context) {
 
     private val appContext = context.applicationContext
+    private val audioManager: AudioManager? =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     @Volatile
     var isMuted: Boolean = false
+
+    /**
+     * Respects both the in-app mute toggle and the live system ringer mode:
+     * - RINGER_MODE_NORMAL: play sounds (unless muted in settings)
+     * - RINGER_MODE_VIBRATE / RINGER_MODE_SILENT: mute all sound effects
+     */
+    private fun shouldPlaySound(): Boolean {
+        if (isMuted) return false
+        val ringerMode = runCatching { audioManager?.ringerMode }.getOrNull()
+            ?: AudioManager.RINGER_MODE_NORMAL
+        return ringerMode == AudioManager.RINGER_MODE_NORMAL
+    }
 
     private val mediaActionSound: MediaActionSound? = runCatching {
         MediaActionSound().apply {
@@ -83,7 +98,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Crisp mechanical Polaroid shutter snap. */
     fun playShutterClick() {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         var playedCustom = false
         if (shutterLoaded && shutterSoundId != 0) {
             runCatching {
@@ -100,7 +115,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Motorized Polaroid roller whirr synced with the print sliding out of the slot. */
     fun playFilmEjection() {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (ejectionLoaded && ejectionSoundId != 0) {
             runCatching {
                 soundPool.play(ejectionSoundId, 0.82f, 0.82f, 2, 0, 1.0f)
@@ -110,7 +125,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Mechanical cartridge bay latch-release click when ejecting an old film pack. */
     fun playCartridgeLatchRelease() {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (latchReleaseLoaded && latchReleaseSoundId != 0) {
             runCatching {
                 soundPool.play(latchReleaseSoundId, 0.78f, 0.78f, 2, 0, 1.0f)
@@ -120,7 +135,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Solid, weighty cartridge snap-in clunk when a new film pack locks into place. */
     fun playCartridgeSnapIn() {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (cartridgeSnapLoaded && cartridgeSnapSoundId != 0) {
             runCatching {
                 soundPool.play(cartridgeSnapSoundId, 0.88f, 0.88f, 2, 0, 1.0f)
@@ -130,7 +145,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Subtle mechanical tactile switch click for Flash, Aspect Ratio, and Camera Flip toggles. */
     fun playSwitchClick(pitch: Float = 1.0f) {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (switchClickLoaded && switchClickSoundId != 0) {
             runCatching {
                 soundPool.play(switchClickSoundId, 0.56f, 0.56f, 1, 0, pitch.coerceIn(0.85f, 1.25f))
@@ -140,7 +155,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Ultra-subtle precision dial detent tick for zoom tick-bar dragging and pinch notches. */
     fun playZoomDetentTick(normalizedZoom: Float = 0.5f) {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (detentTickLoaded && detentTickSoundId != 0) {
             // Subtle pitch lift as zoom increases (0.94x at 1x -> 1.14x at 8x)
             val rate = (0.94f + normalizedZoom.coerceIn(0f, 1f) * 0.20f)
@@ -152,7 +167,7 @@ class RetCamSoundEngine(context: Context) {
 
     /** Clean mechanical Photo Booth countdown pip. */
     fun playCountdownTick() {
-        if (isMuted) return
+        if (!shouldPlaySound()) return
         if (countdownTickLoaded && countdownTickSoundId != 0) {
             runCatching {
                 soundPool.play(countdownTickSoundId, 0.60f, 0.60f, 1, 0, 1.0f)

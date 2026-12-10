@@ -1,0 +1,6 @@
+{
+  "name": "RetCam",
+  "description": "Instant-film Polaroid camera with data-driven GPU film packs, shake-to-develop, and 3D flip-to-write prints.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

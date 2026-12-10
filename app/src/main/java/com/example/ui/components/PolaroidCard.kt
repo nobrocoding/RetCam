@@ -1,0 +1,405 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.R
+import com.example.data.model.AspectFormat
+import com.example.ui.theme.CameraBezel
+import com.example.ui.theme.CameraBodyDark
+import com.example.ui.theme.CameraDeckSurface
+import com.example.ui.theme.EtchedLabel
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MilkyDevelopBottom
+import com.example.ui.theme.MilkyDevelopTop
+import com.example.ui.theme.PaperMutedInk
+import com.example.ui.theme.PolaroidPaper
+import com.example.ui.theme.PolaroidPaperBottom
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.ShutterRed
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Classic 3.5" x 4.2" Polaroid ratio (~1 : 1.21). */
+const val POLAROID_ASPECT_RATIO = 3.5f / 4.23f
+
+/** Equal top, left, right border ratio (~5.6% of total frame width). */
+const val POLAROID_MARGIN_RATIO = 0.056f
+
+/**
+ * Tactile instant-film Polaroid print card displaying the graded image, chemical milky-to-clear
+ * developing transition ([developmentProgress] 0f..1f), and the film stock name + capture date
+ * stamped cleanly on the bottom chin.
+ */
+@Composable
+fun PolaroidPrintCard(
+    imagePath: String,
+    filmPackName: String,
+    createdAt: Long,
+    developmentProgress: Float,
+    modifier: Modifier = Modifier,
+    aspectFormat: AspectFormat = AspectFormat.SQUARE_1_1,
+    pendingBitmap: Bitmap? = null
+) {
+    val clampedProgress = developmentProgress.coerceIn(0f, 1f)
+    val context = LocalContext.current
+
+    // Emulsion emerges from low-saturation milky haze to rich graded instant film
+    val emulsionColorFilter = remember(clampedProgress) {
+        if (clampedProgress >= 0.99f) {
+            null
+        } else {
+            val sat = (0.12f + clampedProgress * 0.88f).coerceIn(0f, 1f)
+            val matrix = ColorMatrix().apply { setToSaturation(sat) }
+            ColorFilter.colorMatrix(matrix)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .aspectRatio(aspectFormat.frameAspectRatio)
+            .shadow(
+                elevation = 18.dp,
+                shape = RoundedCornerShape(4.dp),
+                ambientColor = Color.Black.copy(alpha = 0.65f),
+                spotColor = Color.Black.copy(alpha = 0.65f)
+            )
+            .clip(RoundedCornerShape(4.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(PolaroidPaper, PolaroidPaperBottom)
+                )
+            )
+            .border(1.dp, Color(0xFFE0DBD0), RoundedCornerShape(4.dp))
+            .testTag("polaroid_card")
+    ) {
+        val margin = maxWidth * aspectFormat.sideMarginRatio
+        val isPhotoBooth = aspectFormat == AspectFormat.PHOTO_BOOTH_STRIP
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = margin,
+                    end = margin,
+                    top = margin,
+                    bottom = if (isPhotoBooth) margin * 0.28f else margin * 0.42f
+                )
+        ) {
+            // Instant Film Window matching the captured AspectFormat (1:1, 3:4, 4:3, or 1x4 strip)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(aspectFormat.photoAspectRatio)
+                    .background(MilkyDevelopBottom)
+                    .border(0.75.dp, Color(0xFFD2CCC0))
+            ) {
+                if (imagePath.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(File(imagePath))
+                            .crossfade(220)
+                            .build(),
+                        contentDescription = "Instant print captured with $filmPackName",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = emulsionColorFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = (0.16f + clampedProgress * 0.84f).coerceIn(0f, 1f)
+                            }
+                    )
+                } else if (pendingBitmap != null && !pendingBitmap.isRecycled) {
+                    Image(
+                        bitmap = pendingBitmap.asImageBitmap(),
+                        contentDescription = "Developing instant print",
+                        contentScale = ContentScale.Crop,
+                        colorFilter = emulsionColorFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = (0.14f + clampedProgress * 0.45f).coerceIn(0f, 0.55f)
+                            }
+                    )
+                }
+
+                // Milky / washed-out instant-film opacifier veil that gradually clears
+                if (clampedProgress < 0.995f) {
+                    val milkyOpacity = (1f - clampedProgress) * (1f - clampedProgress * 0.25f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        MilkyDevelopTop.copy(alpha = (milkyOpacity * 0.96f).coerceIn(0f, 0.96f)),
+                                        MilkyDevelopBottom.copy(alpha = (milkyOpacity * 0.90f).coerceIn(0f, 0.90f))
+                                    )
+                                )
+                            )
+                    )
+                    // Subtle warm-white washed-out emulsion bloom
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Color(0xFFF3F4F2).copy(alpha = (milkyOpacity * 0.34f).coerceIn(0f, 0.34f))
+                            )
+                    )
+                }
+
+                // Subtle recessed pocket top shadow
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.16f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+
+            // Classic Polaroid bottom chin: film stock name + capture date + bottom-right credit line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(top = if (isPhotoBooth) 3.dp else 5.dp)
+            ) {
+                if (isPhotoBooth) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                            .padding(bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                    ) {
+                        Text(
+                            text = filmPackName.uppercase(Locale.US),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.sp,
+                            lineHeight = 9.5.sp,
+                            letterSpacing = 0.5.sp,
+                            color = PaperMutedInk,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatShortDate(createdAt),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 7.sp,
+                            lineHeight = 8.5.sp,
+                            color = PaperMutedInk.copy(alpha = 0.80f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                            .padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = filmPackName.uppercase(Locale.US),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 9.5.sp,
+                            lineHeight = 12.sp,
+                            letterSpacing = 0.9.sp,
+                            color = PaperMutedInk,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = formatShortDate(createdAt),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 8.5.sp,
+                            lineHeight = 11.sp,
+                            color = PaperMutedInk.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Understated dark-translucent credit line in bottom-right corner
+                Text(
+                    text = stringResource(R.string.polaroid_credit_line),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = if (isPhotoBooth) 5.sp else 6.8.sp,
+                    lineHeight = if (isPhotoBooth) 6.sp else 8.sp,
+                    letterSpacing = 0.15.sp,
+                    color = CameraBodyDark.copy(alpha = 0.50f),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(horizontal = 2.dp)
+                        .testTag("polaroid_credit_line")
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Row of 3 circular action buttons below a developed/viewed print:
+ * Delete (red), Share, Save.
+ */
+@Composable
+fun PrintActionButtonsRow(
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularPrintActionButton(
+            icon = Icons.Rounded.DeleteOutline,
+            label = stringResource(R.string.action_delete),
+            containerColor = ShutterRed,
+            iconTint = PureWhite,
+            borderColor = ShutterRed,
+            onClick = onDelete,
+            testTag = "action_delete_button"
+        )
+        CircularPrintActionButton(
+            icon = Icons.Rounded.Share,
+            label = stringResource(R.string.action_share),
+            containerColor = CameraDeckSurface,
+            iconTint = PolaroidPaper,
+            borderColor = CameraBezel,
+            onClick = onShare,
+            testTag = "action_share_button"
+        )
+        CircularPrintActionButton(
+            icon = Icons.Rounded.Download,
+            label = stringResource(R.string.action_save),
+            containerColor = CameraDeckSurface,
+            iconTint = PolaroidPaper,
+            borderColor = CameraBezel,
+            onClick = onSave,
+            testTag = "action_save_button"
+        )
+    }
+}
+
+@Composable
+private fun CircularPrintActionButton(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    iconTint: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = containerColor,
+            modifier = Modifier
+                .size(54.dp)
+                .border(1.dp, borderColor, CircleShape)
+                .testTag(testTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = EtchedLabel,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+private fun formatShortDate(timestamp: Long): String {
+    val sdf = SimpleDateFormat("MMM dd · yyyy", Locale.US)
+    return sdf.format(Date(timestamp)).uppercase(Locale.US)
+}

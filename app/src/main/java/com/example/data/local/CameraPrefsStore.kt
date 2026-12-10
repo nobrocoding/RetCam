@@ -1,0 +1,143 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AspectFormat
+import com.example.data.model.FilmPack
+import com.example.data.model.FlashMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.cameraPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "retcam_camera_prefs"
+)
+
+data class CameraPrefs(
+    val remainingShots: Int = MAX_SHOTS_PER_PACK,
+    val selectedFilmPackId: String = "",
+    val flashMode: FlashMode = FlashMode.AUTO,
+    val aspectFormat: AspectFormat = AspectFormat.SQUARE_1_1,
+    val soundMuted: Boolean = false,
+    val actionPopupsEnabled: Boolean = true,
+    val recycleBinEnabled: Boolean = true,
+    val hiddenFilmPackIds: Set<String> = emptySet()
+) {
+    companion object {
+        const val MAX_SHOTS_PER_PACK = FilmPack.STANDARD_SHOTS_PER_PACK
+    }
+}
+
+class CameraPrefsStore(private val context: Context) {
+    private object Keys {
+        val REMAINING_SHOTS = intPreferencesKey("remaining_shots")
+        val SELECTED_PACK_ID = stringPreferencesKey("selected_pack_id")
+        val FLASH_MODE = stringPreferencesKey("flash_mode")
+        val ASPECT_FORMAT = stringPreferencesKey("aspect_format")
+        val SOUND_MUTED = booleanPreferencesKey("sound_muted")
+        val ACTION_POPUPS_ENABLED = booleanPreferencesKey("action_popups_enabled")
+        val RECYCLE_BIN_ENABLED = booleanPreferencesKey("recycle_bin_enabled")
+        val HIDDEN_FILM_PACK_IDS = stringSetPreferencesKey("hidden_film_pack_ids")
+    }
+
+    val prefsFlow: Flow<CameraPrefs> = context.cameraPrefsDataStore.data.map { prefs ->
+        val packId = prefs[Keys.SELECTED_PACK_ID].orEmpty()
+        val packMaxShots = FilmPack.shotCountForPackId(packId)
+        CameraPrefs(
+            remainingShots = (prefs[Keys.REMAINING_SHOTS] ?: packMaxShots)
+                .coerceIn(0, packMaxShots),
+            selectedFilmPackId = packId,
+            flashMode = FlashMode.fromName(prefs[Keys.FLASH_MODE]),
+            aspectFormat = AspectFormat.fromName(prefs[Keys.ASPECT_FORMAT]),
+            soundMuted = prefs[Keys.SOUND_MUTED] ?: false,
+            actionPopupsEnabled = prefs[Keys.ACTION_POPUPS_ENABLED] ?: true,
+            recycleBinEnabled = prefs[Keys.RECYCLE_BIN_ENABLED] ?: true,
+            hiddenFilmPackIds = prefs[Keys.HIDDEN_FILM_PACK_IDS] ?: emptySet()
+        )
+    }
+
+    suspend fun setRemainingShots(shots: Int) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            val packId = prefs[Keys.SELECTED_PACK_ID].orEmpty()
+            val packMaxShots = FilmPack.shotCountForPackId(packId)
+            prefs[Keys.REMAINING_SHOTS] = shots.coerceIn(0, packMaxShots)
+        }
+    }
+
+    suspend fun decrementShot() {
+        context.cameraPrefsDataStore.edit { prefs ->
+            val packId = prefs[Keys.SELECTED_PACK_ID].orEmpty()
+            val packMaxShots = FilmPack.shotCountForPackId(packId)
+            val current = prefs[Keys.REMAINING_SHOTS] ?: packMaxShots
+            prefs[Keys.REMAINING_SHOTS] = (current - 1).coerceAtLeast(0)
+        }
+    }
+
+    suspend fun reloadPack(shots: Int? = null) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            val packId = prefs[Keys.SELECTED_PACK_ID].orEmpty()
+            val packMaxShots = FilmPack.shotCountForPackId(packId)
+            prefs[Keys.REMAINING_SHOTS] = (shots ?: packMaxShots).coerceIn(0, packMaxShots)
+        }
+    }
+
+    /**
+     * Atomically persists the newly loaded film pack ID and resets its remaining shots
+     * (8 for standard packs, 4 for photo_booth_strip).
+     */
+    suspend fun loadFilmPack(packId: String, initialShots: Int = FilmPack.shotCountForPackId(packId)) {
+        val packMaxShots = FilmPack.shotCountForPackId(packId)
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_PACK_ID] = packId
+            prefs[Keys.REMAINING_SHOTS] = initialShots.coerceIn(0, packMaxShots)
+        }
+    }
+
+    suspend fun setSelectedFilmPackId(packId: String) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_PACK_ID] = packId
+        }
+    }
+
+    suspend fun setFlashMode(mode: FlashMode) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.FLASH_MODE] = mode.name
+        }
+    }
+
+    suspend fun setAspectFormat(format: AspectFormat) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.ASPECT_FORMAT] = format.name
+        }
+    }
+
+    suspend fun setSoundMuted(muted: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.SOUND_MUTED] = muted
+        }
+    }
+
+    suspend fun setActionPopupsEnabled(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.ACTION_POPUPS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRecycleBinEnabled(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.RECYCLE_BIN_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setHiddenFilmPackIds(hiddenIds: Set<String>) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.HIDDEN_FILM_PACK_IDS] = hiddenIds
+        }
+    }
+}

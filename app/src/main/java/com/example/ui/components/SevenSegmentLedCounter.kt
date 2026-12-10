@@ -1,0 +1,189 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LedAmber
+import com.example.ui.theme.PolaroidSlotBlack
+import com.example.ui.theme.ShutterRed
+import kotlinx.coroutines.delay
+
+/**
+ * Tactile black circular 7-segment LED shot counter displaying remaining exposures (8 down to 0)
+ * in glowing amber/yellow (#FFB82E).
+ *
+ * When [flickerTriggerId] increments (on film pack swap or reload), plays an authentic analog
+ * LED power-cycle flicker before settling crisply on the loaded pack's count (`8` or `4`).
+ */
+@Composable
+fun SevenSegmentLedCounter(
+    count: Int,
+    contentDesc: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    flickerTriggerId: Long = 0L
+) {
+    val settledDigit = count.coerceIn(0, 9)
+    // null = all LED segments momentarily dark during cartridge eject/power-cycle
+    var displayedDigit by remember { mutableStateOf<Int?>(settledDigit) }
+    var ledBrightness by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(settledDigit) {
+        displayedDigit = settledDigit
+        ledBrightness = 1f
+    }
+
+    LaunchedEffect(flickerTriggerId) {
+        if (flickerTriggerId == 0L) return@LaunchedEffect
+        // Phase 1: Old cartridge unlatches -> brief power cut
+        displayedDigit = null
+        ledBrightness = 0f
+        delay(170L)
+
+        // Phase 2: Cartridge rails make contact -> rapid analog LED segment flicker
+        displayedDigit = 8
+        ledBrightness = 0.45f
+        delay(65L)
+
+        displayedDigit = null
+        ledBrightness = 0f
+        delay(60L)
+
+        displayedDigit = 8
+        ledBrightness = 0.85f
+        delay(75L)
+
+        displayedDigit = null
+        ledBrightness = 0f
+        delay(55L)
+
+        // Phase 3: Cartridge snaps home -> flicker onto target count (8 or 4) and settle brightly
+        displayedDigit = settledDigit
+        ledBrightness = 0.55f
+        delay(60L)
+
+        displayedDigit = null
+        ledBrightness = 0f
+        delay(45L)
+
+        displayedDigit = settledDigit
+        ledBrightness = 1.0f
+    }
+
+    val digitForColor = displayedDigit ?: settledDigit
+    val baseLitColor = if (digitForColor == 0) ShutterRed else LedAmber
+    val litColor = baseLitColor.copy(alpha = ledBrightness.coerceIn(0f, 1f))
+    val dimColor = Color(0xFF2B251B)
+
+    Box(
+        modifier = modifier
+            .size(58.dp)
+            .shadow(elevation = 6.dp, shape = CircleShape, clip = false)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF1A1A1D), PolaroidSlotBlack)
+                )
+            )
+            .border(
+                width = 2.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF43434A), Color(0xFF1A1A1C))
+                ),
+                shape = CircleShape
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "$contentDesc: $settledDigit" }
+            .padding(12.dp)
+            .testTag("shot_counter_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Segment bitmask order: [A(top), B(top-right), C(bottom-right), D(bottom), E(bottom-left), F(top-left), G(middle)]
+            val segments = when (displayedDigit) {
+                null -> booleanArrayOf(false, false, false, false, false, false, false)
+                0 -> booleanArrayOf(true, true, true, true, true, true, false)
+                1 -> booleanArrayOf(false, true, true, false, false, false, false)
+                2 -> booleanArrayOf(true, true, false, true, true, false, true)
+                3 -> booleanArrayOf(true, true, true, true, false, false, true)
+                4 -> booleanArrayOf(false, true, true, false, false, true, true)
+                5 -> booleanArrayOf(true, false, true, true, false, true, true)
+                6 -> booleanArrayOf(true, false, true, true, true, true, true)
+                7 -> booleanArrayOf(true, true, true, false, false, false, false)
+                8 -> booleanArrayOf(true, true, true, true, true, true, true)
+                else -> booleanArrayOf(true, true, true, true, false, true, true)
+            }
+
+            val digitW = size.width * 0.62f
+            val digitH = size.height * 0.88f
+            val left = (size.width - digitW) / 2f
+            val top = (size.height - digitH) / 2f
+            val thick = (digitW * 0.21f).coerceAtLeast(3.5f)
+            val gap = thick * 0.34f
+            val radius = CornerRadius(thick / 2f, thick / 2f)
+
+            val horizW = digitW - thick - gap * 2f
+            val vertH = (digitH - thick * 1.5f) / 2f - gap
+
+            fun drawSeg(active: Boolean, x: Float, y: Float, w: Float, h: Float) {
+                if (active && ledBrightness > 0.05f) {
+                    // Soft LED halo glow behind lit segment
+                    drawRoundRect(
+                        color = baseLitColor.copy(alpha = 0.30f * ledBrightness),
+                        topLeft = Offset(x - 2f, y - 2f),
+                        size = Size(w + 4f, h + 4f),
+                        cornerRadius = CornerRadius(thick, thick)
+                    )
+                }
+                drawRoundRect(
+                    color = if (active && ledBrightness > 0.05f) litColor else dimColor,
+                    topLeft = Offset(x, y),
+                    size = Size(w, h),
+                    cornerRadius = radius
+                )
+            }
+
+            // A - Top
+            drawSeg(segments[0], left + thick / 2f + gap, top, horizW, thick)
+            // B - Top-Right
+            drawSeg(segments[1], left + digitW - thick, top + thick / 2f + gap, thick, vertH)
+            // C - Bottom-Right
+            drawSeg(segments[2], left + digitW - thick, top + digitH / 2f + gap * 0.6f, thick, vertH)
+            // D - Bottom
+            drawSeg(segments[3], left + thick / 2f + gap, top + digitH - thick, horizW, thick)
+            // E - Bottom-Left
+            drawSeg(segments[4], left, top + digitH / 2f + gap * 0.6f, thick, vertH)
+            // F - Top-Left
+            drawSeg(segments[5], left, top + thick / 2f + gap, thick, vertH)
+            // G - Middle
+            drawSeg(segments[6], left + thick / 2f + gap, top + (digitH - thick) / 2f, horizW, thick)
+        }
+    }
+}

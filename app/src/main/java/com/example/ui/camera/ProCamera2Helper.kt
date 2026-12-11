@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Range
 import android.util.Rational
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
@@ -207,16 +208,76 @@ object ProCamera2Helper {
     }
 
     /**
+     * Queries hardware-advertised [CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]
+     * for the requested lens facing and picks the smoothest supported range targeting 30–60 fps
+     * (preferring [30, 60], then other 60fps ranges, then [30, 30] / highest supported <= 60).
+     */
+    fun selectSmoothPreviewFpsRange(context: Context, lensFacing: Int): Range<Int>? {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+        val targetFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+
+        return runCatching {
+            val ranges = manager.cameraIdList
+                .asSequence()
+                .mapNotNull { id ->
+                    val chars = manager.getCameraCharacteristics(id)
+                    if (chars.get(CameraCharacteristics.LENS_FACING) == targetFacing) {
+                        chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                    } else {
+                        null
+                    }
+                }
+                .firstOrNull { it.isNotEmpty() }
+                ?.toList()
+                .orEmpty()
+
+            if (ranges.isEmpty()) return null
+
+            // Normalize if a vendor reports millifps (e.g. 30000..60000); Camera2 spec uses fps ints
+            val standardRanges = ranges.filter { it.upper in 15..120 && it.lower in 1..it.upper }
+            if (standardRanges.isEmpty()) return null
+
+            // 1. Exact 30..60 fps dynamic smooth range
+            standardRanges.firstOrNull { it.lower == 30 && it.upper == 60 }?.let { return it }
+
+            // 2. Any 60fps range with lower bound >= 24 (e.g. [24, 60] or [60, 60]), closest lower to 30
+            standardRanges
+                .filter { it.upper == 60 && it.lower >= 24 }
+                .minByOrNull { kotlin.math.abs(it.lower - 30) }
+                ?.let { return it }
+
+            // 3. Any range within 30..60 with smooth floor >= 24 (e.g. [30, 30] or [24, 30])
+            standardRanges
+                .filter { it.upper in 30..60 && it.lower >= 24 }
+                .sortedWith(compareByDescending<Range<Int>> { it.upper }.thenByDescending { it.lower })
+                .firstOrNull()
+                ?.let { return it }
+
+            // 4. Fallback: highest upper <= 60 (e.g. [15, 30])
+            standardRanges
+                .filter { it.upper in 30..60 }
+                .sortedWith(compareByDescending<Range<Int>> { it.upper }.thenByDescending { it.lower })
+                .firstOrNull()
+        }.getOrNull()
+    }
+
+    /**
      * Applies Pro Mode Camera2Interop controls cleanly and safely:
      * - Sets CONTROL_AE_MODE_OFF with strictly clamped ISO & Shutter when either ISO or Shutter is manual
      * - Restores CONTROL_AE_MODE_ON when both ISO & Shutter are Auto so EV compensation works reliably
+     * - Preserves smooth 30–60 fps preview range while AE is ON (never conflicts with manual shutter)
      * - Clamps manual Focus diopters strictly to [0f, minFocusDistanceDiopters]
      * - Applies manual Kelvin WB strictly within [2000K, 8000K] when hardware post-processing is supported
      */
     fun applyProSettings(
         camera: Camera,
         settings: ProSettings,
-        capabilities: CameraHardwareCapabilities
+        capabilities: CameraHardwareCapabilities,
+        preferredFpsRange: Range<Int>? = null
     ) {
         val safe = settings.clampedTo(capabilities)
         val c2Control = Camera2CameraControl.from(camera.cameraControl)
@@ -249,6 +310,12 @@ object ProCamera2Helper {
                 CaptureRequest.CONTROL_AE_LOCK,
                 false
             )
+            if (preferredFpsRange != null) {
+                optionsBuilder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                    preferredFpsRange
+                )
+            }
             val targetEvStops = if (safe.evAuto) 0f else safe.evCompensationStops.coerceIn(capabilities.evRangeStops)
             applyEvCompensationIfChanged(camera, targetEvStops)
         }
@@ -313,12 +380,27 @@ object ProCamera2Helper {
         }
     }
 
-    fun resetToAuto(camera: Camera) {
+    fun resetToAuto(
+        camera: Camera,
+        preferredFpsRange: Range<Int>? = null
+    ) {
         runCatching {
-            Camera2CameraControl.from(camera.cameraControl).clearCaptureRequestOptions()
+            val c2Control = Camera2CameraControl.from(camera.cameraControl)
+            if (preferredFpsRange != null) {
+                // Atomically replaces any Pro Camera2 overrides while keeping smooth preview FPS
+                val smoothOnly = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                        preferredFpsRange
+                    )
+                    .build()
+                c2Control.setCaptureRequestOptions(smoothOnly)
+            } else {
+                c2Control.clearCaptureRequestOptions()
+            }
             applyEvCompensationIfChanged(camera, 0f)
         }.onFailure { err ->
-            Log.w(TAG, "Camera2Interop clearCaptureRequestOptions warning: ${err.message}")
+            Log.w(TAG, "Camera2Interop resetToAuto warning: ${err.message}")
         }
     }
 

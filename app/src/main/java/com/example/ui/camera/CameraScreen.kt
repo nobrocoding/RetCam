@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,6 +107,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
@@ -115,6 +119,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -199,12 +204,15 @@ import com.example.ui.theme.StripeGreen
 import com.example.ui.theme.StripePurple
 import com.example.ui.theme.StripeRed
 import com.example.ui.theme.StripeYellow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun CameraScreen(
@@ -259,8 +267,94 @@ fun CameraScreen(
     var resumeCounter by remember { mutableIntStateOf(0) }
     val isReviewVisible = uiState.ejectedPrint != null
 
+    // Smooth 3D horizontal camera flip + blurred frozen-frame crossfade state
+    val flipRotationY = remember { Animatable(0f) }
+    val flipOverlayAlpha = remember { Animatable(0f) }
+    var flipSnapshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isFlippingCamera by remember { mutableStateOf(false) }
+
+    val triggerCameraFlip: (HapticFeedbackType) -> Unit = remember(
+        viewModel,
+        soundEngine,
+        haptics,
+        coroutineScope
+    ) {
+        { hapticType ->
+            val currentUi = viewModel.uiState.value
+            if (!isFlippingCamera &&
+                hasCameraPermission &&
+                !currentUi.isCapturing &&
+                currentUi.photoBoothSequence == null
+            ) {
+                isFlippingCamera = true
+                haptics.performHapticFeedback(hapticType)
+                soundEngine.playSwitchClick(pitch = 1.08f)
+
+                val firstFrameReady = CompletableDeferred<Unit>()
+                val snapshotReady = CompletableDeferred<Bitmap?>()
+                val activeGlView = glViewRef
+                if (activeGlView != null) {
+                    activeGlView.captureSnapshotAsync { bmp ->
+                        snapshotReady.complete(bmp)
+                    }
+                } else {
+                    snapshotReady.complete(null)
+                }
+
+                coroutineScope.launch {
+                    try {
+                        val capturedSnapshot = withTimeoutOrNull(90L) { snapshotReady.await() }
+                        flipSnapshotBitmap = capturedSnapshot
+
+                        // Arm first-frame callback before unbinding/rebinding so the blurred overlay
+                        // stays locked in place until the newly flipped lens paints its first live frame
+                        glViewRef?.setOnNextStreamFirstFrameListener {
+                            firstFrameReady.complete(Unit)
+                        }
+
+                        // Cover the viewfinder with the soft blurred frozen frame immediately (zero black flash)
+                        flipOverlayAlpha.snapTo(1f)
+                        flipRotationY.snapTo(0f)
+
+                        // Rebind CameraX in parallel while the 300ms 3D horizontal flip plays
+                        viewModel.toggleLensFacing()
+
+                        flipRotationY.animateTo(
+                            targetValue = 180f,
+                            animationSpec = tween(
+                                durationMillis = 300,
+                                easing = FastOutSlowInEasing
+                            )
+                        )
+                        flipRotationY.snapTo(0f)
+
+                        // Hold the blurred crossfade overlay until the new camera stream renders its first frame
+                        withTimeoutOrNull(1100L) { firstFrameReady.await() }
+
+                        // Smoothly crossfade from the soft blurred snapshot into the live camera stream
+                        flipOverlayAlpha.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = FastOutSlowInEasing
+                            )
+                        )
+                    } finally {
+                        glViewRef?.setOnNextStreamFirstFrameListener(null)
+                        flipRotationY.snapTo(0f)
+                        flipOverlayAlpha.snapTo(0f)
+                        flipSnapshotBitmap = null
+                        isFlippingCamera = false
+                    }
+                }
+            }
+        }
+    }
+
     DisposableEffect(cameraController, soundEngine) {
         onDispose {
+            glViewRef?.setOnNextStreamFirstFrameListener(null)
+            flipSnapshotBitmap = null
             cameraController.shutdown()
             soundEngine.release()
         }
@@ -895,10 +989,11 @@ fun CameraScreen(
                                 afLocked = uiState.proModeEnabled && uiState.proSettings.afLocked
                             )
                         },
+                        flipRotationY = flipRotationY.value,
+                        flipOverlayAlpha = flipOverlayAlpha.value,
+                        flipSnapshotBitmap = flipSnapshotBitmap,
                         onDoubleTapFlipCamera = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            soundEngine.playSwitchClick(pitch = 1.08f)
-                            viewModel.toggleLensFacing()
+                            triggerCameraFlip(HapticFeedbackType.LongPress)
                         },
                         onSwipeFilmPack = { delta ->
                             latestCyclePack(delta)
@@ -1274,9 +1369,7 @@ fun CameraScreen(
                                 buttonSize = sideButtonSize,
                                 wellSize = sideWellSize,
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    soundEngine.playSwitchClick(pitch = 1.08f)
-                                    viewModel.toggleLensFacing()
+                                    triggerCameraFlip(HapticFeedbackType.TextHandleMove)
                                 },
                                 testTag = "switch_camera_button"
                             )
@@ -1917,10 +2010,14 @@ private fun RoundedSquareViewfinder(
     onRequestPermission: () -> Unit,
     onGlViewReady: (CameraGLView) -> Unit,
     onGlViewDispose: (CameraGLView) -> Unit,
+    flipRotationY: Float = 0f,
+    flipOverlayAlpha: Float = 0f,
+    flipSnapshotBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 54.dp.toPx() }
+    val emptyClipRect = remember { Rect(0, 0, 0, 0) }
 
     var viewfinderSize by remember { mutableStateOf(IntSize.Zero) }
     var focusTap by remember { mutableStateOf<FocusTapIndicator?>(null) }
@@ -1933,9 +2030,27 @@ private fun RoundedSquareViewfinder(
     val latestOnSwipeFilmPack by rememberUpdatedState(onSwipeFilmPack)
     val latestIsCountingDown by rememberUpdatedState(photoBoothSequence != null)
 
+    val normalizedFlip = flipRotationY.coerceIn(0f, 180f)
+    val isActivelyFlipping = normalizedFlip > 0.01f && normalizedFlip < 179.99f
+    // Map [0°, 180°] -> [0°..90°] then [-90°..0°] so the second half rotates back in right-side up
+    val visualRotationY = if (normalizedFlip <= 90f) normalizedFlip else normalizedFlip - 180f
+    val flipDepthScale = if (isActivelyFlipping) {
+        1f - sin(Math.toRadians(normalizedFlip.toDouble())).toFloat().coerceAtLeast(0f) * 0.06f
+    } else {
+        1f
+    }
+
     val palette = LocalRetCamPalette.current
     Box(
         modifier = modifier
+            .graphicsLayer {
+                if (isActivelyFlipping) {
+                    rotationY = visualRotationY
+                    scaleX = flipDepthScale
+                    scaleY = flipDepthScale
+                    cameraDistance = 14f * density
+                }
+            }
             .shadow(
                 elevation = 8.dp,
                 shape = RoundedCornerShape(20.dp),
@@ -1964,13 +2079,55 @@ private fun RoundedSquareViewfinder(
                 factory = { ctx ->
                     CameraGLView(ctx).also { onGlViewReady(it) }
                 },
+                update = { view ->
+                    // Prevent SurfaceView punch-through from peeking behind the 3D-rotated blurred card
+                    val shouldHideSurfaceDuring3DFlip = isActivelyFlipping && flipOverlayAlpha >= 0.98f
+                    val desiredClip = if (shouldHideSurfaceDuring3DFlip) emptyClipRect else null
+                    if (view.clipBounds != desiredClip) {
+                        view.clipBounds = desiredClip
+                    }
+                },
                 onRelease = { view ->
+                    view.clipBounds = null
                     onGlViewDispose(view)
                 },
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("live_camera_gl_viewfinder")
             )
+
+            // Soft blurred crossfade overlay held through the 3D flip until the new lens delivers its first live frame
+            if (flipOverlayAlpha > 0.005f) {
+                val snapshot = flipSnapshotBitmap
+                val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(18.dp)
+                } else {
+                    Modifier
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = flipOverlayAlpha }
+                        .background(PolaroidSlotBlack)
+                        .testTag("camera_flip_blur_overlay")
+                ) {
+                    if (snapshot != null && !snapshot.isRecycled) {
+                        Image(
+                            bitmap = snapshot.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.22f))
+                        )
+                    }
+                }
+            }
 
             // Thin white inner frame-line guide adapting to the live aspect ratio (Normal Mode only)
             if (!proModeEnabled) {

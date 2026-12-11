@@ -1,12 +1,15 @@
 package com.example.graphics
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.os.Handler
+import android.os.Looper
 import android.util.Size
 import android.view.Surface
 import androidx.camera.core.Preview
@@ -15,6 +18,8 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.FilmPack
 import com.example.data.model.ProSettings
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
@@ -23,19 +28,22 @@ import kotlin.math.abs
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 live viewfinder for CameraX.
- * Renders frames through [FilmShaderSource.FRAGMENT_SHADER_OES] with live FilmPack grading,
- * Pro Mode color profiles, custom 3D `.cube` LUTs, Focus Peaking, Zebra Stripes, and MF Loupe.
+ * Renders frames in strict lockstep with the camera sensor ([RENDERMODE_WHEN_DIRTY] driven by
+ * [SurfaceTexture.setOnFrameAvailableListener]) through [FilmShaderSource.FRAGMENT_SHADER_OES],
+ * with cached GL uniform/attribute locations, first-frame callbacks for seamless camera flips,
+ * and fast downscaled snapshot capture for blurred transition crossfades.
  */
 class CameraGLView(context: Context) : GLSurfaceView(context) {
 
     private val renderer: CameraGLRenderer
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var isPaused = false
 
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 0, 0)
         preserveEGLContextOnPause = true
-        renderer = CameraGLRenderer(this)
+        renderer = CameraGLRenderer(this, mainHandler)
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
     }
@@ -44,9 +52,35 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
         renderer.attachSurfaceRequest(request)
     }
 
+    /**
+     * Registers a one-shot callback invoked on the main thread immediately after the newly bound
+     * camera stream latches and renders its first live frame to the GL surface.
+     */
+    fun setOnNextStreamFirstFrameListener(listener: (() -> Unit)?) {
+        renderer.setOnNextStreamFirstFrameListener(listener)
+    }
+
+    /**
+     * Captures a fast, lightweight downscaled snapshot of the most recently rendered viewfinder
+     * frame on the GL thread so camera flip transitions can crossfade from a soft blurred frame
+     * with zero black flash.
+     */
+    fun captureSnapshotAsync(onResult: (Bitmap?) -> Unit) {
+        if (isPaused || width <= 0 || height <= 0) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+        renderer.requestSnapshot { bitmap ->
+            mainHandler.post { onResult(bitmap) }
+        }
+        requestRender()
+    }
+
     fun setFilmPack(pack: FilmPack) {
         renderer.updateFilmPack(pack)
-        requestRender()
+        if (renderer.hasLatchedFrame()) {
+            requestRender()
+        }
     }
 
     fun setProState(
@@ -55,7 +89,9 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
         focusLoupeActive: Boolean
     ) {
         renderer.updateProState(enabled, settings, focusLoupeActive)
-        requestRender()
+        if (renderer.hasLatchedFrame()) {
+            requestRender()
+        }
     }
 
     fun safeOnResume() {
@@ -73,11 +109,13 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
     }
 
     fun releaseResources() {
+        renderer.setOnNextStreamFirstFrameListener(null)
         queueEvent { renderer.release() }
     }
 
     private class CameraGLRenderer(
-        private val glView: GLSurfaceView
+        private val glView: GLSurfaceView,
+        private val mainHandler: Handler
     ) : Renderer {
 
         private val lock = Any()
@@ -86,6 +124,16 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
         private var lutTextureId = 0
         private var uploadedLutPath: String? = null
         private var uploadedLutSize: Float = 0f
+
+        // Cached GL locations so onDrawFrame runs at 60fps with zero per-frame driver lookups
+        private var posHandle = -1
+        private var texHandle = -1
+        private var uTexMatrixLoc = -1
+        private var uCropScaleLoc = -1
+        private var uTexelSizeLoc = -1
+        private var uTextureLoc = -1
+        private var uTimeLoc = -1
+        private var uFocusLoupeZoomLoc = -1
 
         private var surfaceTexture: SurfaceTexture? = null
         private var activeSurface: Surface? = null
@@ -97,7 +145,15 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
         private var startTimeNanos = System.nanoTime()
 
         private val frameAvailable = AtomicBoolean(false)
+        private val hasLatchedCurrentStreamFrame = AtomicBoolean(false)
+        private val awaitingStreamFirstFrame = AtomicBoolean(false)
         private val stMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+
+        @Volatile
+        private var onNextStreamFirstFrame: (() -> Unit)? = null
+
+        @Volatile
+        private var pendingSnapshotCallback: ((Bitmap?) -> Unit)? = null
 
         @Volatile
         private var currentPack: FilmPack = FilmPack.FallbackPlaceholder
@@ -129,6 +185,16 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
             )
         )
 
+        fun hasLatchedFrame(): Boolean = hasLatchedCurrentStreamFrame.get()
+
+        fun setOnNextStreamFirstFrameListener(listener: (() -> Unit)?) {
+            onNextStreamFirstFrame = listener
+        }
+
+        fun requestSnapshot(callback: (Bitmap?) -> Unit) {
+            pendingSnapshotCallback = callback
+        }
+
         fun updateFilmPack(pack: FilmPack) {
             currentPack = pack
         }
@@ -153,6 +219,15 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 FilmShaderSource.VERTEX_SHADER,
                 FilmShaderSource.FRAGMENT_SHADER_OES
             )
+
+            posHandle = GLES20.glGetAttribLocation(program, "aPosition")
+            texHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
+            uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix")
+            uCropScaleLoc = GLES20.glGetUniformLocation(program, "uCropScale")
+            uTexelSizeLoc = GLES20.glGetUniformLocation(program, "uTexelSize")
+            uTextureLoc = GLES20.glGetUniformLocation(program, "uTexture")
+            uTimeLoc = GLES20.glGetUniformLocation(program, "uTime")
+            uFocusLoupeZoomLoc = GLES20.glGetUniformLocation(program, "uFocusLoupeZoom")
 
             val textures = IntArray(2)
             GLES20.glGenTextures(2, textures, 0)
@@ -197,6 +272,7 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 oldSt = surfaceTexture
                 surfaceTexture = null
                 frameAvailable.set(false)
+                hasLatchedCurrentStreamFrame.set(false)
             }
             oldSurface?.release()
             oldSt?.setOnFrameAvailableListener(null)
@@ -210,20 +286,42 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
             viewportWidth = width.coerceAtLeast(1)
             viewportHeight = height.coerceAtLeast(1)
             GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
-            glView.requestRender()
+            if (hasLatchedCurrentStreamFrame.get()) {
+                glView.requestRender()
+            }
         }
 
         override fun onDrawFrame(gl: GL10?) {
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            if (program == 0 || oesTextureId == 0) return
-            val st = synchronized(lock) { surfaceTexture } ?: return
+            if (program == 0 || oesTextureId == 0) {
+                deliverPendingSnapshot(null)
+                return
+            }
+            val st = synchronized(lock) { surfaceTexture }
+            if (st == null) {
+                deliverPendingSnapshot(null)
+                return
+            }
 
+            var updatedNow = false
             if (frameAvailable.getAndSet(false)) {
                 runCatching {
                     st.updateTexImage()
                     st.getTransformMatrix(stMatrix)
+                    updatedNow = true
                 }
             }
+
+            if (updatedNow) {
+                hasLatchedCurrentStreamFrame.set(true)
+            }
+
+            // Avoid rendering an empty/black OES texture before the new camera stream delivers its first frame
+            if (!hasLatchedCurrentStreamFrame.get()) {
+                deliverPendingSnapshot(null)
+                return
+            }
+
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
             val currentPro = proSettings
             val isPro = proEnabled
@@ -237,8 +335,6 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
             }
 
-            val posHandle = GLES20.glGetAttribLocation(program, "aPosition")
-            val texHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
             GLES20.glEnableVertexAttribArray(posHandle)
             GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
             GLES20.glEnableVertexAttribArray(texHandle)
@@ -263,22 +359,12 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 1f
             }
 
-            GLES20.glUniformMatrix4fv(
-                GLES20.glGetUniformLocation(program, "uTexMatrix"),
-                1,
-                false,
-                stMatrix,
-                0
-            )
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uCropScale"), cropScaleX, cropScaleY)
-            GLES20.glUniform2f(
-                GLES20.glGetUniformLocation(program, "uTexelSize"),
-                1f / viewportWidth,
-                1f / viewportHeight
-            )
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uTime"), elapsedSec)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFocusLoupeZoom"), loupeZoom)
+            GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, stMatrix, 0)
+            GLES20.glUniform2f(uCropScaleLoc, cropScaleX, cropScaleY)
+            GLES20.glUniform2f(uTexelSizeLoc, 1f / viewportWidth, 1f / viewportHeight)
+            GLES20.glUniform1i(uTextureLoc, 0)
+            GLES20.glUniform1f(uTimeLoc, elapsedSec)
+            GLES20.glUniform1f(uFocusLoupeZoomLoc, loupeZoom)
 
             FilmShaderRenderer.bindFilmPackUniforms(program, currentPack)
             FilmShaderRenderer.bindProModeUniforms(
@@ -290,6 +376,49 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
             )
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+            // If a camera-flip transition snapshot was requested, read back a fast downscaled frame
+            if (pendingSnapshotCallback != null) {
+                val snap = readDownscaledFramebufferSnapshot(viewportWidth, viewportHeight)
+                deliverPendingSnapshot(snap)
+            }
+
+            // Notify UI once the newly bound stream has rendered its very first live frame
+            if (updatedNow && awaitingStreamFirstFrame.compareAndSet(true, false)) {
+                val listener = onNextStreamFirstFrame
+                onNextStreamFirstFrame = null
+                if (listener != null) {
+                    mainHandler.post(listener)
+                }
+            }
+        }
+
+        private fun deliverPendingSnapshot(bitmap: Bitmap?) {
+            val cb = pendingSnapshotCallback ?: return
+            pendingSnapshotCallback = null
+            cb(bitmap)
+        }
+
+        private fun readDownscaledFramebufferSnapshot(w: Int, h: Int): Bitmap? {
+            if (w <= 0 || h <= 0) return null
+            return runCatching {
+                val pixelCount = w * h
+                val buffer = ByteBuffer.allocateDirect(pixelCount * 4).order(ByteOrder.nativeOrder())
+                GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+                buffer.rewind()
+                val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                raw.copyPixelsFromBuffer(buffer)
+
+                // Flip vertically (OpenGL origin is bottom-left) and downscale in one pass for instant soft blur
+                val targetLongEdge = 160f
+                val scale = (targetLongEdge / maxOf(w, h).toFloat()).coerceAtMost(1f)
+                val transformMatrix = android.graphics.Matrix().apply {
+                    postScale(scale, -scale)
+                }
+                val small = Bitmap.createBitmap(raw, 0, 0, w, h, transformMatrix, true)
+                raw.recycle()
+                small
+            }.getOrNull()
         }
 
         private fun syncLutTextureIfNeeded(requestedPath: String?) {
@@ -322,6 +451,7 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
 
             val freshSt = SurfaceTexture(oesTextureId).apply {
                 setDefaultBufferSize(request.resolution.width, request.resolution.height)
+                // Lockstep rendering: trigger GL render strictly when the camera sensor pushes a frame
                 setOnFrameAvailableListener {
                     frameAvailable.set(true)
                     glView.requestRender()
@@ -339,6 +469,8 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 bufferSize = request.resolution
                 Matrix.setIdentityM(stMatrix, 0)
                 frameAvailable.set(false)
+                hasLatchedCurrentStreamFrame.set(false)
+                awaitingStreamFirstFrame.set(true)
             }
 
             oldSurface?.release()
@@ -354,7 +486,6 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 }
                 surface.release()
             }
-            glView.requestRender()
         }
 
         fun release() {
@@ -367,7 +498,12 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
                 activeSurface = null
                 oldSt = surfaceTexture
                 surfaceTexture = null
+                frameAvailable.set(false)
+                hasLatchedCurrentStreamFrame.set(false)
+                awaitingStreamFirstFrame.set(false)
             }
+            deliverPendingSnapshot(null)
+            onNextStreamFirstFrame = null
             oldSurface?.release()
             oldSt?.setOnFrameAvailableListener(null)
             oldSt?.release()

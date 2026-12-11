@@ -4,10 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,16 +22,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -41,7 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -51,7 +55,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -103,22 +109,21 @@ import com.example.data.model.AspectFormat
 import com.example.data.repository.PrintRepository
 import com.example.ui.components.FloatingActionPopupPill
 import com.example.ui.components.POLAROID_ASPECT_RATIO
-import com.example.ui.theme.CameraBezel
-import com.example.ui.theme.CameraBodyCream
 import com.example.ui.theme.CameraBodyDark
-import com.example.ui.theme.CameraCreamBorder
 import com.example.ui.theme.CameraDeckSurface
 import com.example.ui.theme.CameraSurfaceElevated
-import com.example.ui.theme.EtchedLabel
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LocalRetCamPalette
-import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ShutterRed
+import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.StripeGreen
+import com.example.ui.theme.StripePurple
+import com.example.ui.theme.StripeRed
+import com.example.ui.theme.StripeYellow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -132,7 +137,6 @@ fun GalleryScreen(
     onOpenPrint: (Long) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
     val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
@@ -219,7 +223,7 @@ fun GalleryScreen(
         }
     }
 
-    // Direct vertical drag modifier for header & empty states
+    // Direct vertical drag modifier for header, handle & empty states
     val directPullDownModifier = Modifier.pointerInput(dismissThresholdPx) {
         detectVerticalDragGestures(
             onVerticalDrag = { change, dragAmount ->
@@ -246,7 +250,7 @@ fun GalleryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background.copy(alpha = (1f - pullProgress * 0.42f).coerceIn(0.45f, 1f)))
+            .background(palette.settingsBackground.copy(alpha = (1f - pullProgress * 0.42f).coerceIn(0.45f, 1f)))
             .testTag("gallery_root_container")
     ) {
         Column(
@@ -259,109 +263,118 @@ fun GalleryScreen(
                     scaleX = scale
                     scaleY = scale
                 }
-                .background(colorScheme.background)
+                .background(palette.settingsBackground)
         ) {
-            // Unified tactile rounded header ("Back to camera" + count + compact Recycle Bin pill)
-            Surface(
-                color = palette.headerSurface,
-                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                shadowElevation = 6.dp,
+            // 1. Top 4-color rainbow stripe spanning the status bar safe area
+            GalleryTopRainbowStripe(modifier = directPullDownModifier)
+
+            // 2. Clean geometric GALLERY header bar with Back, X PRINTS, and compact Recycle Bin pill
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.settingsHeader)
+                    .then(directPullDownModifier)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(start = 4.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (uiState.isViewingRecycleBin) {
+                                viewModel.setViewingRecycleBin(false)
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("gallery_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.back_to_camera),
+                            tint = palette.settingsInk,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Text(
+                        text = if (uiState.isViewingRecycleBin) {
+                            stringResource(R.string.gallery_tab_recycle_bin).uppercase(Locale.US)
+                        } else {
+                            stringResource(R.string.gallery_title)
+                        },
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp,
+                        lineHeight = 24.sp,
+                        letterSpacing = 1.6.sp,
+                        color = palette.settingsInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (uiState.isViewingRecycleBin) {
+                                "${uiState.deletedPrints.size} IN BIN"
+                            } else {
+                                "${uiState.prints.size} PRINTS"
+                            },
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.8.sp,
+                            color = palette.settingsInk.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        if (uiState.recycleBinEnabled) {
+                            RecycleBinPillButton(
+                                isViewingRecycleBin = uiState.isViewingRecycleBin,
+                                deletedPrintsCount = uiState.deletedPrints.size,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setViewingRecycleBin(!uiState.isViewingRecycleBin)
+                                }
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+            }
+
+            // 3. Subtle centered pull-down handle directly below the header
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(directPullDownModifier)
+                    .padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 14.dp)
-                        .padding(top = 10.dp, bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onBack)
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                                .testTag("gallery_back_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.back_to_camera),
-                                tint = palette.headerText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.back_to_camera),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 18.sp,
-                                color = palette.headerText,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(end = 2.dp)
-                        ) {
-                            Text(
-                                text = if (uiState.isViewingRecycleBin) {
-                                    "${uiState.deletedPrints.size} IN BIN"
-                                } else {
-                                    "${uiState.prints.size} PRINTS"
-                                },
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                lineHeight = 13.sp,
-                                letterSpacing = 0.6.sp,
-                                color = palette.headerMuted,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(
-                                    end = if (uiState.recycleBinEnabled) 0.dp else 8.dp
-                                )
-                            )
-
-                            if (uiState.recycleBinEnabled) {
-                                RecycleBinPillButton(
-                                    isViewingRecycleBin = uiState.isViewingRecycleBin,
-                                    deletedPrintsCount = uiState.deletedPrints.size,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setViewingRecycleBin(!uiState.isViewingRecycleBin)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Subtle pull-down tactile grip pill
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .width(34.dp)
-                            .height(3.5.dp)
-                            .clip(CircleShape)
-                            .background(palette.headerGrip)
-                    )
-                }
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.headerGrip)
+                )
             }
 
+            // 4. Main Gallery Grid or Recycle Bin content
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -378,7 +391,7 @@ fun GalleryScreen(
                 } else {
                     if (uiState.availablePackFilters.size > 1) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
@@ -388,36 +401,51 @@ fun GalleryScreen(
                                     label = {
                                         Text(
                                             text = stringResource(R.string.gallery_all_packs),
-                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     },
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = uiState.selectedPackFilter == null,
+                                        borderColor = palette.settingsBorder,
+                                        selectedBorderColor = palette.settingsInk
+                                    ),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = colorScheme.surface,
-                                        labelColor = colorScheme.onSurfaceVariant,
-                                        selectedContainerColor = colorScheme.onBackground,
-                                        selectedLabelColor = colorScheme.background
+                                        containerColor = palette.settingsCard,
+                                        labelColor = palette.settingsMutedInk,
+                                        selectedContainerColor = palette.settingsInk,
+                                        selectedLabelColor = palette.settingsHeader
                                     )
                                 )
                             }
                             items(uiState.availablePackFilters) { packName ->
+                                val isSelected = uiState.selectedPackFilter == packName
                                 FilterChip(
-                                    selected = uiState.selectedPackFilter == packName,
+                                    selected = isSelected,
                                     onClick = { viewModel.selectPackFilter(packName) },
                                     label = {
                                         Text(
                                             text = packName,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     },
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = palette.settingsBorder,
+                                        selectedBorderColor = palette.settingsInk
+                                    ),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = colorScheme.surface,
-                                        labelColor = colorScheme.onSurfaceVariant,
-                                        selectedContainerColor = colorScheme.onBackground,
-                                        selectedLabelColor = colorScheme.background
+                                        containerColor = palette.settingsCard,
+                                        labelColor = palette.settingsMutedInk,
+                                        selectedContainerColor = palette.settingsInk,
+                                        selectedLabelColor = palette.settingsHeader
                                     )
                                 )
                             }
@@ -432,27 +460,58 @@ fun GalleryScreen(
                                 .then(directPullDownModifier)
                         )
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 156.dp),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 14.dp,
-                                bottom = 28.dp
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("gallery_prints_grid")
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.TopCenter
                         ) {
-                            items(uiState.prints, key = { it.id }) { print ->
-                                GalleryPolaroidTile(
-                                    print = print,
-                                    onClick = { onOpenPrint(print.id) }
-                                )
+                            val gridColumns = if (maxWidth >= 600.dp) {
+                                GridCells.Adaptive(minSize = 180.dp)
+                            } else {
+                                GridCells.Fixed(2)
+                            }
+                            LazyVerticalGrid(
+                                columns = gridColumns,
+                                contentPadding = PaddingValues(
+                                    start = 18.dp,
+                                    end = 18.dp,
+                                    top = 12.dp,
+                                    bottom = 16.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 900.dp)
+                                    .testTag("gallery_prints_grid")
+                            ) {
+                                items(uiState.prints, key = { it.id }) { print ->
+                                    GalleryPolaroidTile(
+                                        print = print,
+                                        onClick = { onOpenPrint(print.id) }
+                                    )
+                                }
                             }
                         }
+
+                        // Subtle monospace footer prompt matching the mockup
+                        Text(
+                            text = stringResource(R.string.gallery_tap_to_view_hint),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.2.sp,
+                            lineHeight = 16.sp,
+                            color = palette.settingsMutedInk,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                                .testTag("gallery_tap_hint")
+                        )
                     }
                 }
             }
@@ -471,9 +530,9 @@ fun GalleryScreen(
     printPendingPermanentDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { printPendingPermanentDelete = null },
-            containerColor = colorScheme.surface,
-            titleContentColor = colorScheme.onSurface,
-            textContentColor = colorScheme.onSurfaceVariant,
+            containerColor = palette.settingsCard,
+            titleContentColor = palette.settingsInk,
+            textContentColor = palette.settingsMutedInk,
             title = { Text(text = stringResource(R.string.permanent_delete_confirm_title)) },
             text = { Text(text = stringResource(R.string.permanent_delete_confirm_message)) },
             confirmButton = {
@@ -492,7 +551,7 @@ fun GalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { printPendingPermanentDelete = null }) {
-                    Text(text = stringResource(R.string.cancel), color = colorScheme.onSurfaceVariant)
+                    Text(text = stringResource(R.string.cancel), color = palette.settingsMutedInk)
                 }
             }
         )
@@ -501,9 +560,9 @@ fun GalleryScreen(
     if (showEmptyBinConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyBinConfirm = false },
-            containerColor = colorScheme.surface,
-            titleContentColor = colorScheme.onSurface,
-            textContentColor = colorScheme.onSurfaceVariant,
+            containerColor = palette.settingsCard,
+            titleContentColor = palette.settingsInk,
+            textContentColor = palette.settingsMutedInk,
             title = { Text(text = stringResource(R.string.empty_bin_confirm_title)) },
             text = { Text(text = stringResource(R.string.empty_bin_confirm_message)) },
             confirmButton = {
@@ -522,10 +581,31 @@ fun GalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEmptyBinConfirm = false }) {
-                    Text(text = stringResource(R.string.cancel), color = colorScheme.onSurfaceVariant)
+                    Text(text = stringResource(R.string.cancel), color = palette.settingsMutedInk)
                 }
             }
         )
+    }
+}
+
+@Composable
+internal fun GalleryTopRainbowStripe(modifier: Modifier = Modifier) {
+    val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val totalHeight = maxOf(statusTopDp, 16.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .testTag("gallery_rainbow_stripe")
+    ) {
+        listOf(StripePurple, StripeGreen, StripeYellow, StripeRed).forEach { stripeColor ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(stripeColor)
+            )
+        }
     }
 }
 
@@ -536,55 +616,42 @@ private fun RecycleBinPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.92f else 1f,
+        targetValue = if (isPressed) 0.93f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessHigh
         ),
         label = "recycle_pill_scale"
     )
-    val shadowElevation by animateDpAsState(
-        targetValue = when {
-            isViewingRecycleBin || isPressed -> 0.dp
-            else -> 2.dp
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "recycle_pill_shadow"
-    )
     val containerColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) colorScheme.onSurface else palette.cameraButtonTop,
+        targetValue = if (isViewingRecycleBin) palette.settingsInk else palette.settingsHeader,
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_container"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) colorScheme.onSurface else palette.cameraButtonBorder,
+        targetValue = if (isViewingRecycleBin) {
+            palette.settingsInk
+        } else if (palette.isDark) {
+            palette.settingsBorder
+        } else {
+            palette.settingsInk.copy(alpha = 0.78f)
+        },
         animationSpec = tween(durationMillis = 180),
         label = "recycle_pill_border"
     )
-    val iconTint by animateColorAsState(
-        targetValue = when {
-            isViewingRecycleBin -> palette.accentAmber
-            deletedPrintsCount > 0 -> ShutterRed
-            else -> palette.headerText.copy(alpha = 0.72f)
-        },
+    val contentColor by animateColorAsState(
+        targetValue = if (isViewingRecycleBin) palette.settingsHeader else palette.settingsInk,
         animationSpec = tween(durationMillis = 180),
-        label = "recycle_pill_icon"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) colorScheme.surface else palette.headerText,
-        animationSpec = tween(durationMillis = 180),
-        label = "recycle_pill_text"
+        label = "recycle_pill_content"
     )
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -594,38 +661,51 @@ private fun RecycleBinPillButton(
             .testTag("gallery_tab_recycle_bin"),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .shadow(shadowElevation, CircleShape)
-                .clip(CircleShape)
-                .background(containerColor)
-                .border(1.dp, borderColor, CircleShape)
-                .padding(horizontal = 11.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
         ) {
-            Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = stringResource(
-                    if (isViewingRecycleBin) R.string.recycle_bin_exit_desc
-                    else R.string.recycle_bin_pill_desc
-                ),
-                tint = iconTint,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = deletedPrintsCount.toString(),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(containerColor)
+                    .border(1.2.dp, borderColor, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = stringResource(
+                        if (isViewingRecycleBin) R.string.recycle_bin_exit_desc
+                        else R.string.recycle_bin_pill_desc
+                    ),
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = deletedPrintsCount.toString(),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Signature orange corner indicator dot matching the Gallery mockup
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 1.dp, y = (-1).dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (deletedPrintsCount > 0 || isViewingRecycleBin) palette.settingsAccent else palette.settingsAccent.copy(alpha = 0.85f))
+                    .border(1.dp, palette.settingsHeader, CircleShape)
             )
         }
     }
@@ -639,21 +719,23 @@ private fun RecycleBinSection(
     onRequestEmptyBin: () -> Unit,
     emptyStateModifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     Column(modifier = Modifier.fillMaxSize()) {
         // Compact 10-day retention subtitle + Empty Bin action
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .padding(top = 12.dp, bottom = 4.dp),
+                .padding(top = 6.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = stringResource(R.string.recycle_bin_banner),
-                style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = palette.settingsMutedInk,
                 modifier = Modifier.weight(1f)
             )
             if (deletedPrints.isNotEmpty()) {
@@ -664,7 +746,8 @@ private fun RecycleBinSection(
                 ) {
                     Text(
                         text = stringResource(R.string.action_empty_bin),
-                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = ShutterRed,
                         maxLines = 1,
@@ -687,14 +770,14 @@ private fun RecycleBinSection(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.surface)
-                        .border(1.dp, colorScheme.outline, CircleShape),
+                        .background(palette.settingsCard)
+                        .border(1.dp, palette.settingsBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
+                        tint = palette.settingsMutedInk,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -702,22 +785,22 @@ private fun RecycleBinSection(
                 Text(
                     text = stringResource(R.string.recycle_bin_empty_title),
                     style = MaterialTheme.typography.titleMedium,
-                    color = colorScheme.onBackground
+                    color = palette.settingsInk
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.recycle_bin_empty_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = colorScheme.onSurfaceVariant,
+                    color = palette.settingsMutedInk,
                     textAlign = TextAlign.Center
                 )
             }
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 12.dp,
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 10.dp,
                     bottom = 28.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -744,17 +827,17 @@ private fun RecycleBinPrintRow(
     onDeleteForever: () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
     val daysLeft = PrintRepository.daysRemaining(print.deletedAt)
     val daysLabel = if (daysLeft == 1) "1 day left" else "$daysLeft days left"
 
     Surface(
-        color = colorScheme.surface,
+        color = palette.settingsCard,
         shape = RoundedCornerShape(16.dp),
+        shadowElevation = if (palette.isDark) 2.dp else 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colorScheme.outline, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.settingsBorder, RoundedCornerShape(16.dp))
             .testTag("recycle_bin_item_${print.id}")
     ) {
         Row(
@@ -769,9 +852,9 @@ private fun RecycleBinPrintRow(
                 modifier = Modifier
                     .width(72.dp)
                     .aspectRatio(POLAROID_ASPECT_RATIO)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(3.dp))
                     .background(PolaroidPaper)
-                    .border(0.75.dp, Color(0xFFDCD6CA), RoundedCornerShape(4.dp))
+                    .border(0.75.dp, Color(0xFFDCD6CA), RoundedCornerShape(3.dp))
                     .padding(4.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -795,10 +878,11 @@ private fun RecycleBinPrintRow(
             ) {
                 Text(
                     text = print.filmPackName,
-                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 18.sp,
-                    color = colorScheme.onSurface,
+                    color = palette.settingsInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -809,18 +893,18 @@ private fun RecycleBinPrintRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = formatTileDate(print.createdAt),
+                        text = formatGalleryCaptionDate(print.createdAt),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         lineHeight = 13.sp,
-                        color = colorScheme.onSurfaceVariant,
+                        color = palette.settingsMutedInk,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
-                        color = palette.accentAmber.copy(alpha = 0.16f),
+                        color = palette.settingsAccent.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
@@ -829,7 +913,7 @@ private fun RecycleBinPrintRow(
                             fontSize = 9.5.sp,
                             lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = palette.accentAmber,
+                            color = palette.settingsAccent,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -845,8 +929,8 @@ private fun RecycleBinPrintRow(
                     Button(
                         onClick = onRestore,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = colorScheme.onSurface,
-                            contentColor = colorScheme.surface
+                            containerColor = palette.settingsInk,
+                            contentColor = palette.settingsHeader
                         ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -862,7 +946,8 @@ private fun RecycleBinPrintRow(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.action_restore),
-                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -875,7 +960,7 @@ private fun RecycleBinPrintRow(
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = ShutterRed
                         ),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ShutterRed.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, ShutterRed.copy(alpha = 0.65f)),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -890,7 +975,8 @@ private fun RecycleBinPrintRow(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.action_delete),
-                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
@@ -909,8 +995,13 @@ private fun GalleryPolaroidTile(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = LocalRetCamPalette.current
     val aspectFormat = print.resolvedAspectFormat
     val isPhotoBooth = aspectFormat == AspectFormat.PHOTO_BOOTH_STRIP
+    val captionText = remember(print.filmPackName, print.createdAt, isPhotoBooth) {
+        val label = if (isPhotoBooth) "PHOTO BOOTH" else print.filmPackName.uppercase(Locale.US)
+        "$label • ${formatGalleryCaptionDate(print.createdAt)}"
+    }
 
     Box(
         modifier = Modifier
@@ -937,10 +1028,15 @@ private fun GalleryPolaroidTile(
                             .aspectRatio(aspectFormat.frameAspectRatio)
                     }
                 )
-                .shadow(10.dp, RoundedCornerShape(4.dp))
-                .clip(RoundedCornerShape(4.dp))
+                .shadow(
+                    elevation = if (palette.isDark) 10.dp else 7.dp,
+                    shape = RoundedCornerShape(2.dp),
+                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.22f),
+                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.25f)
+                )
+                .clip(RoundedCornerShape(2.dp))
                 .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
-                .border(1.dp, Color(0xFFDCD6CA), RoundedCornerShape(4.dp))
+                .border(0.75.dp, Color(0xFFDFDAD0), RoundedCornerShape(2.dp))
                 .clickable(onClick = onClick)
                 .testTag("gallery_print_card_${print.id}")
         ) {
@@ -952,7 +1048,7 @@ private fun GalleryPolaroidTile(
                         start = margin,
                         end = margin,
                         top = margin,
-                        bottom = if (isPhotoBooth) 2.dp else margin * 0.65f
+                        bottom = if (isPhotoBooth) 2.dp else margin * 0.55f
                     )
             ) {
                 Box(
@@ -960,6 +1056,7 @@ private fun GalleryPolaroidTile(
                         .fillMaxWidth()
                         .aspectRatio(aspectFormat.photoAspectRatio)
                         .background(CameraBodyDark)
+                        .border(0.5.dp, Color(0xFFD0CBC0))
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
@@ -977,38 +1074,22 @@ private fun GalleryPolaroidTile(
                         .fillMaxWidth()
                         .weight(1f)
                         .padding(top = if (isPhotoBooth) 2.dp else 4.dp),
-                    contentAlignment = if (isPhotoBooth) Alignment.Center else Alignment.CenterStart
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = if (isPhotoBooth) Alignment.CenterHorizontally else Alignment.Start,
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    Text(
+                        text = captionText,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = if (isPhotoBooth) 6.sp else 9.5.sp,
+                        lineHeight = if (isPhotoBooth) 7.5.sp else 12.sp,
+                        letterSpacing = if (isPhotoBooth) 0.2.sp else 0.45.sp,
+                        color = HandwritingInk,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (isPhotoBooth) "PHOTO BOOTH" else print.filmPackName.uppercase(Locale.US),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isPhotoBooth) 6.sp else 8.sp,
-                            lineHeight = if (isPhotoBooth) 7.sp else 10.sp,
-                            letterSpacing = if (isPhotoBooth) 0.3.sp else 0.6.sp,
-                            color = PaperMutedInk,
-                            textAlign = if (isPhotoBooth) TextAlign.Center else TextAlign.Start,
-                            maxLines = if (isPhotoBooth) 1 else 2,
-                            softWrap = !isPhotoBooth,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = formatTileDate(print.createdAt),
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = if (isPhotoBooth) 5.5.sp else 7.5.sp,
-                            lineHeight = if (isPhotoBooth) 6.5.sp else 9.sp,
-                            color = PaperMutedInk.copy(alpha = 0.78f),
-                            textAlign = if (isPhotoBooth) TextAlign.Center else TextAlign.Start,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -1020,7 +1101,7 @@ private fun EmptyGalleryState(
     onReturnToCamera: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     Column(
         modifier = modifier.padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1072,7 +1153,7 @@ private fun EmptyGalleryState(
         Text(
             text = stringResource(R.string.gallery_empty_title),
             style = MaterialTheme.typography.headlineSmall,
-            color = colorScheme.onBackground
+            color = palette.settingsInk
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -1080,7 +1161,7 @@ private fun EmptyGalleryState(
         Text(
             text = stringResource(R.string.gallery_empty_subtitle),
             style = MaterialTheme.typography.bodyMedium,
-            color = colorScheme.onSurfaceVariant,
+            color = palette.settingsMutedInk,
             textAlign = TextAlign.Center
         )
 
@@ -1089,7 +1170,7 @@ private fun EmptyGalleryState(
         Button(
             onClick = onReturnToCamera,
             colors = ButtonDefaults.buttonColors(
-                containerColor = ShutterRed,
+                containerColor = palette.settingsAccent,
                 contentColor = PureWhite
             ),
             shape = RoundedCornerShape(50),
@@ -1103,13 +1184,15 @@ private fun EmptyGalleryState(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.back_to_camera).uppercase(Locale.US),
-                style = MaterialTheme.typography.labelLarge
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold
             )
         }
     }
 }
 
-private fun formatTileDate(timestamp: Long): String {
-    val sdf = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+private fun formatGalleryCaptionDate(timestamp: Long): String {
+    val sdf = SimpleDateFormat("dd MMM", Locale.US)
     return sdf.format(Date(timestamp)).uppercase(Locale.US)
 }

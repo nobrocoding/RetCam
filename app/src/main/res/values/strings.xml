@@ -33,7 +33,11 @@
     <string name="action_share">Share</string>
     <string name="action_write">Write</string>
     <string name="action_save">Save</string>
-    <string name="gallery_title">Darkroom</string>
+    <string name="gallery_title">GALLERY</string>
+    <string name="gallery_tap_to_view_hint">TAP ANY PRINT TO VIEW</string>
+    <string name="detail_zoom_hint_multi">Pinch or double-tap to zoom · Swipe to browse</string>
+    <string name="detail_zoom_hint_single">Pinch or double-tap to zoom</string>
+    <string name="detail_pan_hint">Drag to pan · Double-tap to reset</string>
     <string name="gallery_empty_title">No Prints Yet</string>
     <string name="gallery_empty_subtitle">Press the red shutter to eject your first instant print and build your analog photo roll.</string>
     <string name="gallery_all_packs">All Packs</string>

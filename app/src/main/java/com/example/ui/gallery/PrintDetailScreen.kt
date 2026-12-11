@@ -1,36 +1,54 @@
 package com.example.ui.gallery
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,15 +56,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.PrintEntity
 import com.example.data.local.PrintMediaExporter
 import com.example.ui.components.ActionPopupState
 import com.example.ui.components.FloatingActionPopupPill
@@ -55,8 +82,15 @@ import com.example.ui.components.PrintActionButtonsRow
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.ShutterRed
+import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
+
+private const val MIN_ZOOM_SCALE = 1f
+private const val DOUBLE_TAP_ZOOM_SCALE = 2.5f
+private const val MAX_ZOOM_SCALE = 4f
+private const val ZOOM_ACTIVE_THRESHOLD = 1.02f
 
 @Composable
 fun PrintDetailScreen(
@@ -68,6 +102,7 @@ fun PrintDetailScreen(
     val prints = galleryState.prints
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val palette = LocalRetCamPalette.current
 
     var hasAlignedInitialPage by remember(printId) { mutableStateOf(false) }
     val initialIndex = remember(printId, prints) {
@@ -92,75 +127,120 @@ fun PrintDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var actionPopup by remember { mutableStateOf<ActionPopupState?>(null) }
 
+    // Zoom coordination: disable HorizontalPager swiping while active page is zoomed > 1x
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    var currentZoomScale by remember { mutableFloatStateOf(MIN_ZOOM_SCALE) }
+    var zoomResetTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentPageZoomed = false
+        currentZoomScale = MIN_ZOOM_SCALE
+    }
+
     val activePrint = prints.getOrNull(pagerState.currentPage)
-    val colorScheme = MaterialTheme.colorScheme
-    val palette = LocalRetCamPalette.current
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background)
+            .background(palette.settingsBackground)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Consistent tactile rounded header with Back and swipe page counter
-            Surface(
-                color = palette.headerSurface,
-                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth()
+            // 1. Top 4-color rainbow stripe matching Gallery & Camera
+            GalleryTopRainbowStripe()
+
+            // 2. Consistent flat geometric header bar with Back, GALLERY title, zoom pill, and counter
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.settingsHeader)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .height(60.dp)
+                        .padding(start = 4.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
+                    IconButton(
+                        onClick = onBack,
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(50))
+                            .size(48.dp)
+                            .testTag("detail_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.back_button_desc),
+                            tint = palette.settingsInk,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.gallery_title),
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        letterSpacing = 1.5.sp,
+                        color = palette.settingsInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
                             .clickable(onClick = onBack)
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .testTag("detail_back_button"),
+                            .padding(vertical = 8.dp)
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back_button_desc),
-                            tint = palette.headerText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.gallery_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.headerText,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
-                    }
+                        AnimatedVisibility(
+                            visible = isCurrentPageZoomed,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(150))
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(palette.settingsAccent.copy(alpha = 0.14f))
+                                    .border(1.dp, palette.settingsAccent.copy(alpha = 0.55f), CircleShape)
+                                    .clickable { zoomResetTrigger++ }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .testTag("detail_zoom_reset_badge")
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1fx", currentZoomScale),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.settingsAccent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
 
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
-
-                    if (prints.isNotEmpty()) {
-                        Text(
-                            text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.headerMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .testTag("gallery_pager_counter")
-                        )
+                        if (prints.isNotEmpty()) {
+                            Text(
+                                text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp,
+                                color = palette.settingsMutedInk,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("gallery_pager_counter")
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
             }
 
             if (prints.isNotEmpty()) {
@@ -168,13 +248,14 @@ fun PrintDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .navigationBarsPadding()
-                        .padding(vertical = 16.dp),
+                        .padding(vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // HorizontalPager enabling smooth left/right swiping between saved prints
+                    // HorizontalPager: swipe active at 1x zoom, locked while zoomed in > 1x for smooth panning
                     HorizontalPager(
                         state = pagerState,
+                        userScrollEnabled = !isCurrentPageZoomed,
                         beyondViewportPageCount = 1,
                         pageSpacing = 20.dp,
                         contentPadding = PaddingValues(horizontal = 24.dp),
@@ -182,27 +263,22 @@ fun PrintDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .clipToBounds()
                             .testTag("gallery_detail_pager")
                     ) { page ->
                         val pagePrint = prints[page]
-                        BoxWithConstraints(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val format = pagePrint.resolvedAspectFormat
-                            val maxCardW = minOf(maxWidth * 0.96f, 380.dp)
-                            val heightBoundW = maxHeight * format.frameAspectRatio
-                            val fittedW = minOf(maxCardW, heightBoundW)
-
-                            PolaroidPrintCard(
-                                imagePath = pagePrint.imagePath,
-                                filmPackName = pagePrint.filmPackName,
-                                createdAt = pagePrint.createdAt,
-                                developmentProgress = 1f,
-                                aspectFormat = format,
-                                modifier = Modifier.width(fittedW)
-                            )
-                        }
+                        val isActivePage = pagerState.currentPage == page
+                        ZoomablePolaroidPrintPage(
+                            print = pagePrint,
+                            isActivePage = isActivePage,
+                            resetTrigger = zoomResetTrigger,
+                            onZoomChanged = { zoomed, scale ->
+                                if (isActivePage) {
+                                    isCurrentPageZoomed = zoomed
+                                    currentZoomScale = scale
+                                }
+                            }
+                        )
                     }
 
                     // Action buttons below the card: Delete (red), Share, Save
@@ -210,20 +286,25 @@ fun PrintDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 400.dp)
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 24.dp)
+                            .padding(top = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (prints.size > 1) {
-                            Text(
-                                text = "Swipe left or right to browse prints",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = when {
+                                isCurrentPageZoomed -> stringResource(R.string.detail_pan_hint)
+                                prints.size > 1 -> stringResource(R.string.detail_zoom_hint_multi)
+                                else -> stringResource(R.string.detail_zoom_hint_single)
+                            },
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.5.sp,
+                            color = palette.settingsMutedInk,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         PrintActionButtonsRow(
                             onDelete = { if (activePrint != null) showDeleteConfirm = true },
                             onShare = {
@@ -284,9 +365,9 @@ fun PrintDetailScreen(
         val useRecycleBin = galleryState.recycleBinEnabled
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = colorScheme.surface,
-            titleContentColor = colorScheme.onSurface,
-            textContentColor = colorScheme.onSurfaceVariant,
+            containerColor = palette.settingsCard,
+            titleContentColor = palette.settingsInk,
+            textContentColor = palette.settingsMutedInk,
             title = {
                 Text(
                     text = stringResource(
@@ -336,10 +417,243 @@ fun PrintDetailScreen(
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text(
                         text = stringResource(R.string.cancel),
-                        color = colorScheme.onSurfaceVariant
+                        color = palette.settingsMutedInk
                     )
                 }
             }
+        )
+    }
+}
+
+/**
+ * Interactive zoomable Polaroid card page supporting:
+ * - Pinch-to-zoom (1x to 4x) with focal centroid tracking
+ * - Double-tap toggle zoom (1x <-> 2.5x) centered smoothly around the tapped point
+ * - Bounded panning when zoomed in, while leaving single-finger horizontal swipes unconsumed at 1x
+ *   so [HorizontalPager] swipes between prints with zero gesture conflict.
+ */
+@Composable
+private fun ZoomablePolaroidPrintPage(
+    print: PrintEntity,
+    isActivePage: Boolean,
+    resetTrigger: Int,
+    onZoomChanged: (Boolean, Float) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val scaleAnim = remember(print.id) { Animatable(MIN_ZOOM_SCALE) }
+    val offsetAnim = remember(print.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(raw: Offset, targetScale: Float): Offset {
+        if (targetScale <= 1.01f || viewportSize.width <= 0 || viewportSize.height <= 0) {
+            return Offset.Zero
+        }
+        val maxX = ((targetScale - 1f) * viewportSize.width / 2f).coerceAtLeast(0f)
+        val maxY = ((targetScale - 1f) * viewportSize.height / 2f).coerceAtLeast(0f)
+        return Offset(
+            x = raw.x.coerceIn(-maxX, maxX),
+            y = raw.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    // Reset zoom immediately when swiping away from this page
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && (scaleAnim.value > MIN_ZOOM_SCALE || offsetAnim.value != Offset.Zero)) {
+            scaleAnim.snapTo(MIN_ZOOM_SCALE)
+            offsetAnim.snapTo(Offset.Zero)
+        }
+    }
+
+    // Smoothly reset zoom when user taps the header zoom badge
+    LaunchedEffect(resetTrigger) {
+        if (resetTrigger > 0 && isActivePage && scaleAnim.value > MIN_ZOOM_SCALE) {
+            launch {
+                scaleAnim.animateTo(
+                    targetValue = MIN_ZOOM_SCALE,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+            launch {
+                offsetAnim.animateTo(
+                    targetValue = Offset.Zero,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+            onZoomChanged(false, MIN_ZOOM_SCALE)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportSize = it }
+            .pointerInput(print.id) {
+                detectTapGestures(
+                    onDoubleTap = { tapOffset ->
+                        val isZoomed = scaleAnim.value > 1.05f
+                        if (isZoomed) {
+                            onZoomChanged(false, MIN_ZOOM_SCALE)
+                            coroutineScope.launch {
+                                launch {
+                                    scaleAnim.animateTo(
+                                        targetValue = MIN_ZOOM_SCALE,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                                launch {
+                                    offsetAnim.animateTo(
+                                        targetValue = Offset.Zero,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        } else {
+                            val center = Offset(
+                                x = viewportSize.width / 2f,
+                                y = viewportSize.height / 2f
+                            )
+                            val desiredOffset = Offset(
+                                x = (center.x - tapOffset.x) * (DOUBLE_TAP_ZOOM_SCALE - 1f),
+                                y = (center.y - tapOffset.y) * (DOUBLE_TAP_ZOOM_SCALE - 1f)
+                            )
+                            val clamped = clampOffset(desiredOffset, DOUBLE_TAP_ZOOM_SCALE)
+                            onZoomChanged(true, DOUBLE_TAP_ZOOM_SCALE)
+                            coroutineScope.launch {
+                                launch {
+                                    scaleAnim.animateTo(
+                                        targetValue = DOUBLE_TAP_ZOOM_SCALE,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                                launch {
+                                    offsetAnim.animateTo(
+                                        targetValue = clamped,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+            .pointerInput(print.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var didPinch = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        val currentScale = scaleAnim.value
+
+                        if (pressedCount >= 2) {
+                            didPinch = true
+                            val newScale = (currentScale * zoomChange).coerceIn(MIN_ZOOM_SCALE, MAX_ZOOM_SCALE)
+                            val scaleRatio = if (currentScale > 0f) newScale / currentScale else 1f
+                            val centroid = event.calculateCentroid(useCurrent = false)
+                            val center = Offset(
+                                x = viewportSize.width / 2f,
+                                y = viewportSize.height / 2f
+                            )
+                            val focalShift = if (centroid != Offset.Unspecified) {
+                                (center - centroid) * (scaleRatio - 1f)
+                            } else {
+                                Offset.Zero
+                            }
+                            val nextOffset = clampOffset(
+                                raw = offsetAnim.value * scaleRatio + panChange + focalShift,
+                                targetScale = newScale
+                            )
+                            coroutineScope.launch {
+                                scaleAnim.snapTo(newScale)
+                                offsetAnim.snapTo(nextOffset)
+                            }
+                            onZoomChanged(newScale > ZOOM_ACTIVE_THRESHOLD, newScale)
+                            event.changes.forEach { change ->
+                                if (change.positionChanged()) change.consume()
+                            }
+                        } else if (currentScale > ZOOM_ACTIVE_THRESHOLD) {
+                            // Single-finger panning while zoomed in
+                            val nextOffset = clampOffset(
+                                raw = offsetAnim.value + panChange,
+                                targetScale = currentScale
+                            )
+                            coroutineScope.launch {
+                                offsetAnim.snapTo(nextOffset)
+                            }
+                            event.changes.forEach { change ->
+                                if (change.positionChanged()) change.consume()
+                            }
+                        }
+                        // At 1x zoom with 1 finger, leave drag unconsumed so HorizontalPager swipes cleanly
+                    } while (event.changes.any { it.pressed })
+
+                    if (didPinch && scaleAnim.value < 1.05f) {
+                        onZoomChanged(false, MIN_ZOOM_SCALE)
+                        coroutineScope.launch {
+                            launch {
+                                scaleAnim.animateTo(
+                                    targetValue = MIN_ZOOM_SCALE,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                            launch {
+                                offsetAnim.animateTo(
+                                    targetValue = Offset.Zero,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .testTag("zoomable_print_viewport_${print.id}"),
+        contentAlignment = Alignment.Center
+    ) {
+        val format = print.resolvedAspectFormat
+        val maxCardW = minOf(maxWidth * 0.96f, 380.dp)
+        val heightBoundW = maxHeight * format.frameAspectRatio
+        val fittedW = minOf(maxCardW, heightBoundW)
+
+        PolaroidPrintCard(
+            imagePath = print.imagePath,
+            filmPackName = print.filmPackName,
+            createdAt = print.createdAt,
+            developmentProgress = 1f,
+            aspectFormat = format,
+            modifier = Modifier
+                .width(fittedW)
+                .graphicsLayer {
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                    translationX = offsetAnim.value.x
+                    translationY = offsetAnim.value.y
+                }
         )
     }
 }

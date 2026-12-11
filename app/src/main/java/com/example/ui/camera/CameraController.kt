@@ -4,13 +4,16 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -78,6 +81,9 @@ class CameraController(private val context: Context) {
     @Volatile
     private var desiredFlashMode: FlashMode = FlashMode.AUTO
 
+    @Volatile
+    private var preferredFpsRange: Range<Int>? = null
+
     fun setHistogramEnabled(enabled: Boolean) {
         histogramEnabled = enabled
     }
@@ -125,6 +131,9 @@ class CameraController(private val context: Context) {
                 currentLensFacing = resolvedLens
                 onLensResolved(resolvedLens)
 
+                val smoothFpsRange = ProCamera2Helper.selectSmoothPreviewFpsRange(context, resolvedLens)
+                preferredFpsRange = smoothFpsRange
+
                 val hardwareFlashMode = effectiveHardwareFlashMode(flashMode)
                 val mainExecutor = ContextCompat.getMainExecutor(context)
 
@@ -134,6 +143,7 @@ class CameraController(private val context: Context) {
                     selector = selector,
                     surfaceProvider = surfaceProvider,
                     hardwareFlashMode = hardwareFlashMode,
+                    smoothFpsRange = smoothFpsRange,
                     onHistogramUpdate = { data ->
                         mainExecutor.execute { onHistogramUpdate(data) }
                     }
@@ -192,8 +202,9 @@ class CameraController(private val context: Context) {
     }
 
     /**
-     * Binds Preview + standard JPEG ImageCapture + lightweight gated ImageAnalysis ONCE so
-     * toggling Pro Mode, Histogram, or JPEG/RAW NEVER unbinds or breaks ImageCapture.
+     * Binds Preview (capped at 1080p with 30–60fps Camera2Interop target range for buttery GPU
+     * shader performance) + full-quality JPEG ImageCapture + lightweight gated ImageAnalysis ONCE
+     * so toggling Pro Mode, Histogram, or JPEG/RAW NEVER unbinds or breaks ImageCapture.
      */
     private fun bindUseCasesWithFallback(
         provider: ProcessCameraProvider,
@@ -201,33 +212,55 @@ class CameraController(private val context: Context) {
         selector: CameraSelector,
         surfaceProvider: Preview.SurfaceProvider,
         hardwareFlashMode: Int,
+        smoothFpsRange: Range<Int>?,
         onHistogramUpdate: (HistogramData) -> Unit
     ): BoundBundle {
         return runCatching {
-            val resolutionSelector = ResolutionSelector.Builder()
+            val preview1080pSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(1440, 1080),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    )
+                )
+                .build()
+
+            val captureResolutionSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                 .build()
 
-            val preview = Preview.Builder()
-                .setResolutionSelector(resolutionSelector)
-                .build()
-                .apply { setSurfaceProvider(surfaceProvider) }
+            val preview = buildSmoothPreview(
+                surfaceProvider = surfaceProvider,
+                resolutionSelector = preview1080pSelector,
+                fpsRange = smoothFpsRange
+            )
 
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(hardwareFlashMode)
-                .setResolutionSelector(resolutionSelector)
+                .setResolutionSelector(captureResolutionSelector)
                 .build()
 
             val analysis = buildHistogramAnalysis(onHistogramUpdate)
             val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, analysis)
             BoundBundle(camera, preview, capture, analysis)
         }.recoverCatching {
-            // Fallback 1: remove strict ResolutionSelector constraints on limited HALs/emulators
+            // Fallback 1: cap preview at 720p and relax capture resolution constraints on limited HALs
             provider.unbindAll()
-            val preview = Preview.Builder()
+            val preview720pSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(1280, 720),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    )
+                )
                 .build()
-                .apply { setSurfaceProvider(surfaceProvider) }
+            val preview = buildSmoothPreview(
+                surfaceProvider = surfaceProvider,
+                resolutionSelector = preview720pSelector,
+                fpsRange = smoothFpsRange
+            )
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(hardwareFlashMode)
@@ -238,9 +271,11 @@ class CameraController(private val context: Context) {
         }.recoverCatching {
             // Fallback 2: guaranteed 2-stream binding (Preview + ImageCapture) if 3 streams exceed HAL limit
             provider.unbindAll()
-            val preview = Preview.Builder()
-                .build()
-                .apply { setSurfaceProvider(surfaceProvider) }
+            val preview = buildSmoothPreview(
+                surfaceProvider = surfaceProvider,
+                resolutionSelector = null,
+                fpsRange = null
+            )
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(hardwareFlashMode)
@@ -248,6 +283,24 @@ class CameraController(private val context: Context) {
             val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
             BoundBundle(camera, preview, capture, null)
         }.getOrThrow()
+    }
+
+    private fun buildSmoothPreview(
+        surfaceProvider: Preview.SurfaceProvider,
+        resolutionSelector: ResolutionSelector?,
+        fpsRange: Range<Int>?
+    ): Preview {
+        val builder = Preview.Builder()
+        if (resolutionSelector != null) {
+            builder.setResolutionSelector(resolutionSelector)
+        }
+        if (fpsRange != null) {
+            Camera2Interop.Extender(builder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        }
+        return builder.build().apply {
+            setSurfaceProvider(surfaceProvider)
+        }
     }
 
     private fun buildHistogramAnalysis(
@@ -288,15 +341,17 @@ class CameraController(private val context: Context) {
     ) {
         val camera = boundCamera ?: return
         val caps = latestCapabilities
+        val fps = preferredFpsRange
         if (!proModeEnabled) {
             manualExposureActive = false
-            ProCamera2Helper.resetToAuto(camera)
+            ProCamera2Helper.resetToAuto(camera, preferredFpsRange = fps)
         } else {
             manualExposureActive = settings.hasManualExposure && caps.supportsManualSensor
             ProCamera2Helper.applyProSettings(
                 camera = camera,
                 settings = settings,
-                capabilities = caps
+                capabilities = caps,
+                preferredFpsRange = fps
             )
         }
         // Sync ImageCapture hardware flash mode so AE precapture never deadlocks under CONTROL_AE_MODE_OFF
@@ -471,6 +526,7 @@ class CameraController(private val context: Context) {
         bindGeneration.incrementAndGet()
         histogramEnabled = false
         manualExposureActive = false
+        preferredFpsRange = null
         ProCamera2Helper.clearEvCache()
         previewUseCase?.setSurfaceProvider(null)
         previewUseCase = null

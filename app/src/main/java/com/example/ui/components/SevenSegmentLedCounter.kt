@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.PolaroidSlotBlack
@@ -58,7 +59,8 @@ fun SevenSegmentLedCounter(
     contentDesc: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    flickerTriggerId: Long = 0L
+    flickerTriggerId: Long = 0L,
+    counterSize: Dp = 50.dp
 ) {
     val settledDigit = count.coerceIn(0, 9)
     // null = all LED segments momentarily dark during cartridge eject/power-cycle
@@ -142,7 +144,7 @@ fun SevenSegmentLedCounter(
 
     Box(
         modifier = modifier
-            .size(58.dp)
+            .size(counterSize)
             .scale(pressScale * resetPopScale.value)
             .shadow(
                 elevation = shadowDp,
@@ -171,7 +173,7 @@ fun SevenSegmentLedCounter(
                 onClick = onClick
             )
             .semantics { contentDescription = "$contentDesc: $settledDigit" }
-            .padding(12.dp)
+            .padding(counterSize * 0.20f)
             .testTag("shot_counter_button"),
         contentAlignment = Alignment.Center
     ) {

@@ -53,22 +53,18 @@ enum class ZebraMode(val label: String) {
 
 enum class CompositionOverlay(val label: String) {
     NONE("Off"),
-    RULE_OF_THIRDS("3rds"),
-    GOLDEN_RATIO("Golden"),
-    CENTER_CROSSHAIR("Cross")
+    RULE_OF_THIRDS("3rds")
 }
 
 enum class ProCaptureFormat(val label: String) {
     JPEG("JPG"),
-    HEIF("HEIF"),
-    RAW_DNG("DNG"),
-    RAW_PLUS_JPEG("RAW+JPG")
+    RAW_DNG("RAW")
 }
 
 enum class ProControlTab(val label: String) {
     EXPOSURE("EXP"),
     FOCUS("FOCUS"),
-    COLOR("COLOR"),
+    COLOR("WB"),
     ASSIST("ASSIST"),
     CAPTURE("SHOOT")
 }
@@ -93,14 +89,16 @@ data class PhysicalLensOption(
 
 data class CameraHardwareCapabilities(
     val isoRange: IntRange = 50..6400,
-    val shutterRangeNs: LongRange = 125_000L..30_000_000_000L,
+    val shutterRangeNs: LongRange = 125_000L..1_000_000_000L,
     val evRangeStops: ClosedFloatingPointRange<Float> = -3f..3f,
     val evStep: Float = 1f / 3f,
     val availableApertures: List<Float> = emptyList(),
-    val minFocusDistanceDiopters: Float = 10f,
+    val minFocusDistanceDiopters: Float = 0f,
     val supportsManualSensor: Boolean = false,
     val supportsManualFocus: Boolean = false,
+    val supportsManualPostProcessing: Boolean = false,
     val supportsRawCapture: Boolean = false,
+    val supportsRawJpegOutput: Boolean = false,
     val physicalLenses: List<PhysicalLensOption> = emptyList(),
     val activeCameraId: String = ""
 )
@@ -162,27 +160,27 @@ data class ProSettings(
     val evCompensationStops: Float = 0f,
     val selectedAperture: Float? = null,
 
-    // 2. Focus & Lens (defaults to Auto Focus AF-S)
+    // 2. Focus (defaults to Auto Focus; MF enables manual diopter focus)
     val focusMode: ProFocusMode = ProFocusMode.AF_S,
     val manualFocusNormalized: Float = 0.0f, // 0.0 = Infinity, 1.0 = Macro
-    val focusPeakingColor: FocusPeakingColor = FocusPeakingColor.GREEN,
-    val focusLoupeEnabled: Boolean = true,
+    val focusPeakingColor: FocusPeakingColor = FocusPeakingColor.OFF,
+    val focusLoupeEnabled: Boolean = false,
     val focusLoupeZoom: Float = 2.5f,
     val selectedPhysicalLensId: String? = null,
 
-    // 3. White Balance & Color
+    // 3. White Balance (Auto or Manual Kelvin 2000K..8000K)
     val wbAuto: Boolean = true,
     val wbPreset: WbPreset = WbPreset.AUTO,
     val wbKelvin: Int = 5200,
-    val tintShift: Float = 0f, // -1.0 (Green) .. +1.0 (Magenta)
+    val tintShift: Float = 0f,
     val colorProfile: ProColorProfile = ProColorProfile.STANDARD,
     val customLutName: String? = null,
     val customLutPath: String? = null,
-    val contrastAdjust: Float = 0f, // -1.0 .. +1.0
-    val saturationAdjust: Float = 0f, // -1.0 .. +1.0
-    val sharpnessAdjust: Float = 0f, // -1.0 .. +1.0
+    val contrastAdjust: Float = 0f,
+    val saturationAdjust: Float = 0f,
+    val sharpnessAdjust: Float = 0f,
 
-    // 4. Metering, Overlays & Assist (Histogram, 3rds Grid & Spirit Level active in Pro Mode)
+    // 4. Overlays & Assists (Live Histogram, Rule of Thirds Grid, Electronic Spirit Level)
     val meteringMode: ProMeteringMode = ProMeteringMode.MATRIX,
     val spotMeterX: Float = 0.5f,
     val spotMeterY: Float = 0.5f,
@@ -193,7 +191,7 @@ data class ProSettings(
     val compositionOverlay: CompositionOverlay = CompositionOverlay.RULE_OF_THIRDS,
     val showSpiritLevel: Boolean = true,
 
-    // 5. Capture & Automation
+    // 5. Capture Format (JPEG or RAW) & Interval Shooting
     val captureFormat: ProCaptureFormat = ProCaptureFormat.JPEG,
     val aebEnabled: Boolean = false,
     val aebStepEv: Float = 1.0f,
@@ -203,6 +201,47 @@ data class ProSettings(
 ) {
     val hasManualExposure: Boolean
         get() = !isoAuto || !shutterAuto
+
+    /**
+     * Strictly clamps all manual sensor parameters to the active device's supported
+     * CameraCharacteristics ranges and normalizes unused legacy options so Camera2Interop
+     * never receives out-of-range or unsupported values.
+     */
+    fun clampedTo(caps: CameraHardwareCapabilities): ProSettings {
+        val safeIsoMin = caps.isoRange.first.coerceAtLeast(1)
+        val safeIsoMax = caps.isoRange.last.coerceAtLeast(safeIsoMin)
+        val safeShutterMin = caps.shutterRangeNs.first.coerceAtLeast(1_000L)
+        val safeShutterMax = caps.shutterRangeNs.last.coerceAtLeast(safeShutterMin)
+        val safeEvMin = caps.evRangeStops.start.coerceAtMost(0f)
+        val safeEvMax = caps.evRangeStops.endInclusive.coerceAtLeast(0f)
+
+        return copy(
+            isoValue = isoValue.coerceIn(safeIsoMin, safeIsoMax),
+            shutterSpeedNs = shutterSpeedNs.coerceIn(safeShutterMin, safeShutterMax),
+            evCompensationStops = if (evAuto) 0f else evCompensationStops.coerceIn(safeEvMin, safeEvMax),
+            manualFocusNormalized = manualFocusNormalized.coerceIn(0f, 1f),
+            wbKelvin = wbKelvin.coerceIn(MIN_WB_KELVIN, MAX_WB_KELVIN),
+            intervalSeconds = intervalSeconds.coerceIn(1, 60),
+            intervalShotCount = intervalShotCount.coerceIn(2, 50),
+            // Keep disabled legacy extras inert so capture & film packs remain unaffected
+            selectedAperture = null,
+            selectedPhysicalLensId = null,
+            focusPeakingColor = FocusPeakingColor.OFF,
+            focusLoupeEnabled = false,
+            tintShift = 0f,
+            colorProfile = ProColorProfile.STANDARD,
+            customLutName = null,
+            customLutPath = null,
+            contrastAdjust = 0f,
+            saturationAdjust = 0f,
+            sharpnessAdjust = 0f,
+            meteringMode = ProMeteringMode.MATRIX,
+            aeLocked = false,
+            afLocked = false,
+            zebraMode = ZebraMode.OFF,
+            aebEnabled = false
+        )
+    }
 
     fun isCoreControlAuto(control: ProCoreControl): Boolean = when (control) {
         ProCoreControl.ISO -> isoAuto
@@ -267,6 +306,8 @@ data class ProSettings(
     fun formattedWb(): String = if (wbAuto) "AWB" else "${wbKelvin}K"
 
     companion object {
+        const val MIN_WB_KELVIN = 2000
+        const val MAX_WB_KELVIN = 8000
         val Default = ProSettings()
     }
 }

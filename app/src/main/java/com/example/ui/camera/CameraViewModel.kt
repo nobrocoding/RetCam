@@ -138,6 +138,7 @@ class CameraViewModel(
     private var flashBadgeJob: Job? = null
     private var captureJob: Job? = null
     private val manualPhotoBoothFrames = mutableListOf<Bitmap>()
+    private var pendingPhotoBoothAutoMode: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -205,7 +206,13 @@ class CameraViewModel(
                         proModeEnabled = prefs.proModeEnabled,
                         hasPresetC1 = !prefs.proPresetC1Json.isNullOrBlank(),
                         hasPresetC2 = !prefs.proPresetC2Json.isNullOrBlank(),
-                        photoBoothAutoMode = prefs.photoBoothAutoMode,
+                        photoBoothAutoMode = run {
+                            val pending = pendingPhotoBoothAutoMode
+                            if (pending != null && pending == prefs.photoBoothAutoMode) {
+                                pendingPhotoBoothAutoMode = null
+                            }
+                            pending ?: prefs.photoBoothAutoMode
+                        },
                         allFilmPacks = packs,
                         filmPacks = visiblePacks,
                         hiddenFilmPackIds = prefs.hiddenFilmPackIds,
@@ -325,38 +332,33 @@ class CameraViewModel(
                     current.copy(wbAuto = true, wbPreset = WbPreset.AUTO)
                 }
             }
-            state.copy(proSettings = updated)
+            state.copy(proSettings = updated.clampedTo(state.proCapabilities))
         }
     }
 
     fun cycleCaptureFormat() {
         _uiState.update { state ->
-            val values = ProCaptureFormat.entries
-            val nextIdx = (values.indexOf(state.proSettings.captureFormat) + 1) % values.size
-            state.copy(proSettings = state.proSettings.copy(captureFormat = values[nextIdx]))
+            val next = if (state.proSettings.captureFormat == ProCaptureFormat.JPEG) {
+                ProCaptureFormat.RAW_DNG
+            } else {
+                ProCaptureFormat.JPEG
+            }
+            state.copy(proSettings = state.proSettings.copy(captureFormat = next))
         }
     }
 
     fun cycleFocusMode() {
         _uiState.update { state ->
-            val next = when (state.proSettings.focusMode) {
-                ProFocusMode.AF_S -> ProFocusMode.AF_C
-                ProFocusMode.AF_C -> ProFocusMode.MF
-                ProFocusMode.MF -> ProFocusMode.AF_S
+            val next = if (state.proSettings.focusMode == ProFocusMode.MF) {
+                ProFocusMode.AF_S
+            } else {
+                ProFocusMode.MF
             }
-            state.copy(proSettings = state.proSettings.copy(focusMode = next))
+            state.copy(
+                proSettings = state.proSettings.copy(focusMode = next)
+                    .clampedTo(state.proCapabilities)
+            )
         }
-    }
-
-    fun cyclePhysicalLens() {
-        val state = _uiState.value
-        if (state.isCapturing) return
-        val lenses = state.proCapabilities.physicalLenses
-        if (lenses.size <= 1) return
-        val currentId = state.proSettings.selectedPhysicalLensId ?: state.proCapabilities.activeCameraId
-        val idx = lenses.indexOfFirst { it.cameraId == currentId }
-        val nextLens = lenses[(idx + 1).mod(lenses.size)]
-        selectPhysicalLens(nextLens.cameraId)
     }
 
     fun openProToolsSheet() {
@@ -381,42 +383,16 @@ class CameraViewModel(
 
     fun updateProSettings(transform: (ProSettings) -> ProSettings) {
         _uiState.update { state ->
-            state.copy(proSettings = transform(state.proSettings))
-        }
-    }
-
-    fun selectPhysicalLens(cameraId: String?) {
-        if (_uiState.value.isCapturing) return
-        _uiState.update { state ->
-            state.copy(
-                zoomRatio = 1f,
-                proSettings = state.proSettings.copy(selectedPhysicalLensId = cameraId)
-            )
+            val updated = transform(state.proSettings).clampedTo(state.proCapabilities)
+            state.copy(proSettings = updated)
         }
     }
 
     fun onCapabilitiesReady(capabilities: CameraHardwareCapabilities) {
         _uiState.update { state ->
-            val current = state.proSettings
-            val clampedIso = current.isoValue.coerceIn(
-                capabilities.isoRange.first,
-                capabilities.isoRange.last
-            )
-            val clampedShutter = current.shutterSpeedNs.coerceIn(
-                capabilities.shutterRangeNs.first,
-                capabilities.shutterRangeNs.last
-            )
-            val clampedEv = current.evCompensationStops.coerceIn(
-                capabilities.evRangeStops.start.coerceAtMost(-0.33f),
-                capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
-            )
             state.copy(
                 proCapabilities = capabilities,
-                proSettings = current.copy(
-                    isoValue = clampedIso,
-                    shutterSpeedNs = clampedShutter,
-                    evCompensationStops = clampedEv
-                )
+                proSettings = state.proSettings.clampedTo(capabilities)
             )
         }
     }
@@ -483,22 +459,16 @@ class CameraViewModel(
             showStatusMessage("Preset C$slot is empty")
             return
         }
-        val parsed = runCatching { proSettingsAdapter.fromJson(rawJson) }.getOrNull()
+        // Gracefully map any legacy enum names saved by older app versions
+        val sanitizedJson = rawJson
+            .replace("\"HEIF\"", "\"JPEG\"")
+            .replace("\"RAW_PLUS_JPEG\"", "\"RAW_DNG\"")
+            .replace("\"GOLDEN_RATIO\"", "\"RULE_OF_THIRDS\"")
+            .replace("\"CENTER_CROSSHAIR\"", "\"RULE_OF_THIRDS\"")
+        val parsed = runCatching { proSettingsAdapter.fromJson(sanitizedJson) }.getOrNull()
         if (parsed != null) {
             _uiState.update { state ->
-                val caps = state.proCapabilities
-                state.copy(
-                    proSettings = parsed.copy(
-                        isoValue = parsed.isoValue.coerceIn(caps.isoRange.first, caps.isoRange.last),
-                        shutterSpeedNs = parsed.shutterSpeedNs.coerceIn(
-                            caps.shutterRangeNs.first,
-                            caps.shutterRangeNs.last
-                        ),
-                        selectedPhysicalLensId = parsed.selectedPhysicalLensId?.takeIf { id ->
-                            caps.physicalLenses.any { it.cameraId == id }
-                        }
-                    )
-                )
+                state.copy(proSettings = parsed.clampedTo(state.proCapabilities))
             }
             showStatusMessage("Loaded Pro Preset C$slot")
         } else {
@@ -508,7 +478,9 @@ class CameraViewModel(
 
     fun resetProSettings() {
         stopProAutomation()
-        _uiState.update { it.copy(proSettings = ProSettings.Default) }
+        _uiState.update { state ->
+            state.copy(proSettings = ProSettings.Default.clampedTo(state.proCapabilities))
+        }
         showStatusMessage("Pro Mode reset to defaults")
     }
 
@@ -634,10 +606,11 @@ class CameraViewModel(
     }
 
     fun setPhotoBoothAutoMode(auto: Boolean) {
-        if (_uiState.value.isCapturing) return
+        if (_uiState.value.isCapturing || captureJob?.isActive == true) return
         if (auto && manualPhotoBoothFrames.isNotEmpty()) {
             clearManualPhotoBoothShots()
         }
+        pendingPhotoBoothAutoMode = auto
         _uiState.update { it.copy(photoBoothAutoMode = auto) }
         viewModelScope.launch {
             cameraPrefsStore.setPhotoBoothAutoMode(auto)
@@ -784,14 +757,13 @@ class CameraViewModel(
         onCountdownTick: () -> Unit = {},
         onShutterFired: () -> Unit = {},
         onEjectionStarted: () -> Unit = {},
-        onApplyEvOverride: (Float?) -> Unit = {},
         onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String? = { _, _, _ -> null },
         captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
     ) {
         val snapshot = _uiState.value
         if (snapshot.proAutomationState != null) {
             stopProAutomation()
-            showStatusMessage("Pro capture stopped")
+            showStatusMessage("Interval shooting stopped")
             return
         }
         if (snapshot.isCapturing || captureJob?.isActive == true) return
@@ -803,7 +775,7 @@ class CameraViewModel(
 
         val activePack = snapshot.selectedFilmPack
         val proEnabled = snapshot.proModeEnabled
-        val proSettings = snapshot.proSettings
+        val proSettings = snapshot.proSettings.clampedTo(snapshot.proCapabilities)
 
         when {
             activePack.isPhotoBooth && !snapshot.photoBoothAutoMode -> {
@@ -828,19 +800,6 @@ class CameraViewModel(
                     onCountdownTick = onCountdownTick,
                     onShutterFired = onShutterFired,
                     onEjectionStarted = onEjectionStarted,
-                    captureAction = captureAction
-                )
-            }
-            proEnabled && proSettings.aebEnabled -> {
-                captureJob = captureAebBracket(
-                    activePack = activePack,
-                    activeFormat = snapshot.aspectFormat,
-                    lensFacing = snapshot.lensFacing,
-                    flashMode = snapshot.flashMode,
-                    proSettings = proSettings,
-                    onShutterFired = onShutterFired,
-                    onApplyEvOverride = onApplyEvOverride,
-                    onExportProFormat = onExportProFormat,
                     captureAction = captureAction
                 )
             }
@@ -1015,10 +974,10 @@ class CameraViewModel(
                     aspectFormat = activeFormat
                 )
 
-                // Optional Pro format sidecar (DNG RAW / HEIF / RAW+JPEG) saved to MediaStore
-                val proNote = if (proModeEnabled && proSettings.captureFormat != ProCaptureFormat.JPEG) {
+                // Optional Pro RAW export saved cleanly to MediaStore (ungraded sensor frame)
+                val proNote = if (proModeEnabled && proSettings.captureFormat == ProCaptureFormat.RAW_DNG) {
                     runCatching {
-                        onExportProFormat(graded, proSettings.captureFormat, "RetCam_PRO_$captureTime")
+                        onExportProFormat(croppedRaw, proSettings.captureFormat, "RetCam_RAW_$captureTime")
                     }.getOrNull()
                 } else {
                     null
@@ -1066,101 +1025,6 @@ class CameraViewModel(
                         )
                     }
                 }
-            }
-        }
-    }
-
-    /**
-     * Pro Mode Auto Exposure Bracketing (AEB): captures a 3-frame sequence at (-step, 0, +step) EV,
-     * grades each frame with both the active film pack and Pro color pipeline, and stores all 3 in gallery.
-     */
-    private fun captureAebBracket(
-        activePack: FilmPack,
-        activeFormat: AspectFormat,
-        lensFacing: Int,
-        flashMode: FlashMode,
-        proSettings: ProSettings,
-        onShutterFired: () -> Unit,
-        onApplyEvOverride: (Float?) -> Unit,
-        onExportProFormat: suspend (Bitmap, ProCaptureFormat, String) -> String?,
-        captureAction: suspend (AspectFormat, FlashMode) -> Bitmap
-    ): Job = viewModelScope.launch {
-        val baseEv = proSettings.evCompensationStops
-        val step = proSettings.aebStepEv.coerceIn(0.33f, 2.0f)
-        val offsets = listOf(baseEv - step, baseEv, baseEv + step)
-        var capturedCount = 0
-
-        _uiState.update { it.copy(isCapturing = true, actionPopup = null) }
-
-        try {
-            offsets.forEachIndexed { idx, targetEv ->
-                _uiState.update {
-                    it.copy(
-                        proAutomationState = ProAutomationState(
-                            modeLabel = "AEB",
-                            currentShot = idx + 1,
-                            totalShots = offsets.size
-                        )
-                    )
-                }
-                onApplyEvOverride(targetEv)
-                delay(240L) // Allow AE hardware to settle at new EV bracket
-
-                val rawFrame = captureWithFlashSupport(
-                    aspectFormat = activeFormat,
-                    lensFacing = lensFacing,
-                    flashMode = flashMode,
-                    onShutterFired = onShutterFired,
-                    captureAction = captureAction
-                )
-                val ts = System.currentTimeMillis()
-                withContext(Dispatchers.Default) {
-                    val graded = FilmShaderRenderer.renderSquareBitmap(
-                        source = rawFrame,
-                        pack = activePack,
-                        proModeEnabled = true,
-                        proSettings = proSettings
-                    )
-                    val composite = PolaroidFrameCompositor.composite(
-                        gradedPhoto = graded,
-                        aspectFormat = activeFormat,
-                        filmPackName = activePack.name,
-                        createdAt = ts
-                    )
-                    val saved = printRepository.saveNewPrint(
-                        gradedBitmap = graded,
-                        polaroidCompositeBitmap = composite,
-                        filmPackId = activePack.id,
-                        filmPackName = activePack.name,
-                        aspectFormat = activeFormat
-                    )
-                    printRepository.markDeveloped(saved.id)
-                    if (proSettings.captureFormat != ProCaptureFormat.JPEG) {
-                        runCatching {
-                            onExportProFormat(graded, proSettings.captureFormat, "RetCam_AEB_${idx + 1}_$ts")
-                        }
-                    }
-                    graded.recycle()
-                    composite.recycle()
-                    if (!rawFrame.isRecycled) rawFrame.recycle()
-                }
-                capturedCount += 1
-            }
-            cameraPrefsStore.decrementShot()
-            showStatusMessage("Saved $capturedCount-shot AEB bracket to Darkroom")
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (err: Throwable) {
-            showStatusMessage(err.localizedMessage ?: "AEB capture failed", isError = true)
-        } finally {
-            onApplyEvOverride(null)
-            _uiState.update {
-                it.copy(
-                    isCapturing = false,
-                    proAutomationState = null,
-                    shutterFlashVisible = false,
-                    frontScreenFlashActive = false
-                )
             }
         }
     }
@@ -1227,9 +1091,9 @@ class CameraViewModel(
                         aspectFormat = activeFormat
                     )
                     printRepository.markDeveloped(saved.id)
-                    if (proSettings.captureFormat != ProCaptureFormat.JPEG) {
+                    if (proSettings.captureFormat == ProCaptureFormat.RAW_DNG) {
                         runCatching {
-                            onExportProFormat(graded, proSettings.captureFormat, "RetCam_INT_${shot}_$ts")
+                            onExportProFormat(rawFrame, proSettings.captureFormat, "RetCam_INT_${shot}_$ts")
                         }
                     }
                     graded.recycle()

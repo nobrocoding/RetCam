@@ -3,17 +3,17 @@ package com.example.ui.camera
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.RggbChannelVector
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Rational
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -21,12 +21,12 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageProxy
 import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.HistogramData
 import com.example.data.model.PhysicalLensOption
 import com.example.data.model.ProFocusMode
-import com.example.data.model.ProMeteringMode
 import com.example.data.model.ProSettings
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -36,15 +36,27 @@ import kotlin.math.roundToInt
 
 /**
  * Camera2Interop hardware bridge for RetCam Pro Mode:
- * - Introspects real sensor capabilities (ISO, shutter, apertures, min focus distance, RAW, physical lenses)
- * - Applies manual CaptureRequestOptions cleanly alongside CameraX
+ * - Introspects exact sensor ranges (ISO, shutter speed, EV compensation, focus distance, capabilities)
+ * - Strictly clamps every manual value to supported CameraCharacteristics bounds
+ * - Cleanly toggles CONTROL_AE_MODE_OFF / CONTROL_AE_MODE_ON without stalling ImageCapture
  * - Computes real-time 64-bin RGB + Luminance histograms from ImageAnalysis YUV frames
- * - Exports DNG / HEIF captures via MediaStore without storage permissions
+ * - Exports lossless Pro RAW master / JPEG files cleanly via MediaStore
  */
 @OptIn(ExperimentalCamera2Interop::class)
 object ProCamera2Helper {
 
     private const val TAG = "ProCamera2Helper"
+
+    private var lastEvCameraIdentity: Int = 0
+    private var lastAppliedEvIndex: Int? = null
+
+    private val IDENTITY_COLOR_TRANSFORM = ColorSpaceTransform(
+        arrayOf(
+            Rational(1, 1), Rational(0, 1), Rational(0, 1),
+            Rational(0, 1), Rational(1, 1), Rational(0, 1),
+            Rational(0, 1), Rational(0, 1), Rational(1, 1)
+        )
+    )
 
     fun inspectCapabilities(
         context: Context,
@@ -54,18 +66,26 @@ object ProCamera2Helper {
         val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
         val activeCameraId = runCatching { c2Info.cameraId }.getOrDefault("")
 
-        val isoRangeObj = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-        val isoRange = if (isoRangeObj != null) {
-            isoRangeObj.lower.coerceAtLeast(25)..isoRangeObj.upper.coerceAtLeast(isoRangeObj.lower + 100)
+        val isoRangeObj = runCatching {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        }.getOrNull()
+        val isoRange = if (isoRangeObj != null && isoRangeObj.lower > 0 && isoRangeObj.upper >= isoRangeObj.lower) {
+            isoRangeObj.lower..isoRangeObj.upper
         } else {
             50..6400
         }
 
-        val shutterRangeObj = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val shutterRangeNs = if (shutterRangeObj != null) {
-            shutterRangeObj.lower.coerceAtLeast(100_000L)..shutterRangeObj.upper.coerceAtLeast(1_000_000_000L)
+        val shutterRangeObj = runCatching {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        }.getOrNull()
+        val shutterRangeNs = if (
+            shutterRangeObj != null &&
+            shutterRangeObj.lower > 0L &&
+            shutterRangeObj.upper >= shutterRangeObj.lower
+        ) {
+            shutterRangeObj.lower..shutterRangeObj.upper
         } else {
-            125_000L..30_000_000_000L
+            125_000L..1_000_000_000L
         }
 
         val exposureState = camera.cameraInfo.exposureState
@@ -75,24 +95,43 @@ object ProCamera2Helper {
             val maxStops = (exposureState.exposureCompensationRange.upper * evStep).coerceIn(0f, 4f)
             minStops..maxStops
         } else {
-            -3f..3f
+            -2f..2f
         }
 
-        val apertures = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
-            ?.distinct()
-            ?.sorted()
-            .orEmpty()
+        val minFocusDiopters = runCatching {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+        }.getOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 0f
 
-        val minFocusDiopters = c2Info.getCameraCharacteristic(
-            CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE
-        )?.takeIf { it > 0f } ?: 0f
+        val afModes = runCatching {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+        }.getOrNull()?.toSet().orEmpty()
 
-        val caps = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-            ?.toSet()
-            .orEmpty()
-        val supportsManualSensor = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
-        val supportsRaw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
-        val supportsManualFocus = minFocusDiopters > 0f
+        val caps = runCatching {
+            c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        }.getOrNull()?.toSet().orEmpty()
+
+        val supportsManualSensor =
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps &&
+                isoRangeObj != null &&
+                shutterRangeObj != null
+
+        val supportsManualPostProcessing =
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in caps
+
+        val supportsManualFocus =
+            minFocusDiopters > 0f && CaptureRequest.CONTROL_AF_MODE_OFF in afModes
+
+        val supportedOutputFormats = runCatching {
+            ImageCapture.getImageCaptureCapabilities(camera.cameraInfo).supportedOutputFormats
+        }.getOrDefault(emptySet())
+
+        val supportsRawSensor = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
+        val supportsRawJpegOutput = supportsRawSensor &&
+            ImageCapture.OUTPUT_FORMAT_RAW_JPEG in supportedOutputFormats
+        val supportsRawCapture = supportsRawSensor && (
+            ImageCapture.OUTPUT_FORMAT_RAW in supportedOutputFormats ||
+                supportsRawJpegOutput
+            )
 
         val physicalLenses = enumeratePhysicalLenses(context, lensFacing)
 
@@ -101,11 +140,13 @@ object ProCamera2Helper {
             shutterRangeNs = shutterRangeNs,
             evRangeStops = evRangeStops,
             evStep = evStep,
-            availableApertures = apertures,
-            minFocusDistanceDiopters = if (minFocusDiopters > 0f) minFocusDiopters else 10f,
+            availableApertures = emptyList(),
+            minFocusDistanceDiopters = minFocusDiopters,
             supportsManualSensor = supportsManualSensor,
             supportsManualFocus = supportsManualFocus,
-            supportsRawCapture = supportsRaw,
+            supportsManualPostProcessing = supportsManualPostProcessing,
+            supportsRawCapture = supportsRawCapture,
+            supportsRawJpegOutput = supportsRawJpegOutput,
             physicalLenses = physicalLenses,
             activeCameraId = activeCameraId
         )
@@ -134,9 +175,7 @@ object ProCamera2Helper {
 
         if (discovered.isEmpty()) return emptyList()
 
-        // Sort shortest focal length (Ultra-Wide) -> Main -> longest (Telephoto)
         val sorted = discovered.sortedBy { it.second }
-        // Deduplicate near-identical focal lengths (e.g. logical + physical duplicate with same lens)
         val distinct = mutableListOf<Pair<String, Float>>()
         for (entry in sorted) {
             if (distinct.none { kotlin.math.abs(it.second - entry.second) < 0.35f }) {
@@ -144,7 +183,6 @@ object ProCamera2Helper {
             }
         }
 
-        // Determine main lens reference focal length (closest to standard ~4.5-6.5mm mobile wide)
         val mainFocal = distinct.minByOrNull { kotlin.math.abs(it.second - 5.2f) }?.second
             ?: distinct.first().second
 
@@ -168,35 +206,40 @@ object ProCamera2Helper {
         }
     }
 
+    /**
+     * Applies Pro Mode Camera2Interop controls cleanly and safely:
+     * - Sets CONTROL_AE_MODE_OFF with strictly clamped ISO & Shutter when either ISO or Shutter is manual
+     * - Restores CONTROL_AE_MODE_ON when both ISO & Shutter are Auto so EV compensation works reliably
+     * - Clamps manual Focus diopters strictly to [0f, minFocusDistanceDiopters]
+     * - Applies manual Kelvin WB strictly within [2000K, 8000K] when hardware post-processing is supported
+     */
     fun applyProSettings(
         camera: Camera,
         settings: ProSettings,
-        capabilities: CameraHardwareCapabilities,
-        evOverrideStops: Float? = null
+        capabilities: CameraHardwareCapabilities
     ) {
+        val safe = settings.clampedTo(capabilities)
         val c2Control = Camera2CameraControl.from(camera.cameraControl)
-        val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
-        val activeArray = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-
         val optionsBuilder = CaptureRequestOptions.Builder()
 
         // 1. Exposure: Manual ISO / Shutter vs Auto AE + EV Compensation
-        val effectiveEvStops = evOverrideStops ?: if (settings.evAuto) 0f else settings.evCompensationStops
-        if (settings.hasManualExposure && capabilities.supportsManualSensor) {
+        val manualExposureActive = safe.hasManualExposure && capabilities.supportsManualSensor
+        if (manualExposureActive) {
             optionsBuilder.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_MODE,
                 CaptureRequest.CONTROL_AE_MODE_OFF
             )
-            val clampedIso = settings.isoValue.coerceIn(capabilities.isoRange)
-            val baseShutter = settings.shutterSpeedNs.coerceIn(capabilities.shutterRangeNs)
-            val adjustedShutter = if (evOverrideStops != null && evOverrideStops != 0f) {
-                (baseShutter * 2.0.pow(evOverrideStops.toDouble())).toLong()
-                    .coerceIn(capabilities.shutterRangeNs)
-            } else {
-                baseShutter
-            }
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_LOCK,
+                false
+            )
+            val clampedIso = safe.isoValue.coerceIn(capabilities.isoRange)
+            val clampedShutter = safe.shutterSpeedNs.coerceIn(capabilities.shutterRangeNs)
             optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, clampedIso)
-            optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, adjustedShutter)
+            optionsBuilder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, clampedShutter)
+
+            // Reset EV compensation index to 0 while manual AE is active
+            applyEvCompensationIfChanged(camera, 0f)
         } else {
             optionsBuilder.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_MODE,
@@ -204,72 +247,38 @@ object ProCamera2Helper {
             )
             optionsBuilder.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_LOCK,
-                settings.aeLocked && evOverrideStops == null
+                false
             )
-
-            // Apply EV compensation via CameraX ExposureCompensationIndex
-            val expState = camera.cameraInfo.exposureState
-            if (expState.isExposureCompensationSupported) {
-                val step = expState.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: (1f / 3f)
-                val targetIndex = (effectiveEvStops / step).roundToInt().coerceIn(
-                    expState.exposureCompensationRange.lower,
-                    expState.exposureCompensationRange.upper
-                )
-                camera.cameraControl.setExposureCompensationIndex(targetIndex)
-            }
+            val targetEvStops = if (safe.evAuto) 0f else safe.evCompensationStops.coerceIn(capabilities.evRangeStops)
+            applyEvCompensationIfChanged(camera, targetEvStops)
         }
 
-        // Physical Aperture (if supported by hardware)
-        val aperture = settings.selectedAperture
-        if (aperture != null && capabilities.availableApertures.size > 1) {
-            optionsBuilder.setCaptureRequestOption(CaptureRequest.LENS_APERTURE, aperture)
-        }
-
-        // 2. Focus Mode: MF (diopters) vs AF-S vs AF-C + AF Lock
-        when {
-            settings.focusMode == ProFocusMode.MF && capabilities.supportsManualFocus -> {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_OFF
-                )
-                val diopters = (settings.manualFocusNormalized.coerceIn(0f, 1f) *
-                    capabilities.minFocusDistanceDiopters)
-                optionsBuilder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, diopters)
-            }
-
-            settings.afLocked -> {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_AUTO
-                )
-            }
-
-            settings.focusMode == ProFocusMode.AF_S -> {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_AUTO
-                )
-            }
-
-            else -> {
-                optionsBuilder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                )
-            }
-        }
-
-        // 3. White Balance: Auto vs Manual Kelvin + Tint via RggbChannelVector
-        if (settings.wbAuto) {
+        // 2. Focus: Manual Diopters (MF) vs Safe Continuous Picture AF (Auto)
+        if (safe.focusMode == ProFocusMode.MF &&
+            capabilities.supportsManualFocus &&
+            capabilities.minFocusDistanceDiopters > 0f
+        ) {
             optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AWB_MODE,
-                CaptureRequest.CONTROL_AWB_MODE_AUTO
+                CaptureRequest.CONTROL_AF_MODE,
+                CaptureRequest.CONTROL_AF_MODE_OFF
             )
-            optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.COLOR_CORRECTION_MODE,
-                CaptureRequest.COLOR_CORRECTION_MODE_FAST
-            )
+            val diopters = (safe.manualFocusNormalized.coerceIn(0f, 1f) *
+                capabilities.minFocusDistanceDiopters)
+                .coerceIn(0f, capabilities.minFocusDistanceDiopters)
+            optionsBuilder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, diopters)
         } else {
+            // Always use CONTINUOUS_PICTURE for auto focus so ImageCapture never stalls waiting
+            // for an untriggered AF_MODE_AUTO lock.
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AF_MODE,
+                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            )
+        }
+
+        // 3. White Balance: Auto AWB vs Manual Kelvin (2000K..8000K)
+        // Only disable hardware AWB when the sensor declares MANUAL_POST_PROCESSING;
+        // FilmShaderRenderer also applies Kelvin shift in OpenGL so all devices respond smoothly.
+        if (!safe.wbAuto && capabilities.supportsManualPostProcessing) {
             optionsBuilder.setCaptureRequestOption(
                 CaptureRequest.CONTROL_AWB_MODE,
                 CaptureRequest.CONTROL_AWB_MODE_OFF
@@ -279,22 +288,21 @@ object ProCamera2Helper {
                 CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
             )
             optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.COLOR_CORRECTION_GAINS,
-                kelvinAndTintToRggbGains(settings.wbKelvin, settings.tintShift)
-            )
-        }
-
-        // 4. Metering Regions (Matrix / Center-Weighted / Movable Spot)
-        if (activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
-            val meteringRect = buildMeteringRect(
-                activeArray = activeArray,
-                mode = settings.meteringMode,
-                spotX = settings.spotMeterX,
-                spotY = settings.spotMeterY
+                CaptureRequest.COLOR_CORRECTION_TRANSFORM,
+                IDENTITY_COLOR_TRANSFORM
             )
             optionsBuilder.setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_REGIONS,
-                arrayOf(meteringRect)
+                CaptureRequest.COLOR_CORRECTION_GAINS,
+                kelvinToRggbGains(safe.wbKelvin.coerceIn(ProSettings.MIN_WB_KELVIN, ProSettings.MAX_WB_KELVIN))
+            )
+        } else {
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AWB_MODE,
+                CaptureRequest.CONTROL_AWB_MODE_AUTO
+            )
+            optionsBuilder.setCaptureRequestOption(
+                CaptureRequest.COLOR_CORRECTION_MODE,
+                CaptureRequest.COLOR_CORRECTION_MODE_FAST
             )
         }
 
@@ -308,75 +316,63 @@ object ProCamera2Helper {
     fun resetToAuto(camera: Camera) {
         runCatching {
             Camera2CameraControl.from(camera.cameraControl).clearCaptureRequestOptions()
-            if (camera.cameraInfo.exposureState.isExposureCompensationSupported) {
-                camera.cameraControl.setExposureCompensationIndex(0)
-            }
+            applyEvCompensationIfChanged(camera, 0f)
         }.onFailure { err ->
             Log.w(TAG, "Camera2Interop clearCaptureRequestOptions warning: ${err.message}")
         }
     }
 
-    private fun buildMeteringRect(
-        activeArray: Rect,
-        mode: ProMeteringMode,
-        spotX: Float,
-        spotY: Float
-    ): MeteringRectangle {
-        val w = activeArray.width()
-        val h = activeArray.height()
-        val rect = when (mode) {
-            ProMeteringMode.MATRIX -> Rect(0, 0, w, h)
-            ProMeteringMode.CENTER_WEIGHTED -> {
-                val halfW = (w * 0.24f).roundToInt()
-                val halfH = (h * 0.24f).roundToInt()
-                Rect(w / 2 - halfW, h / 2 - halfH, w / 2 + halfW, h / 2 + halfH)
-            }
-            ProMeteringMode.SPOT -> {
-                val cx = (spotX.coerceIn(0.08f, 0.92f) * w).roundToInt()
-                val cy = (spotY.coerceIn(0.08f, 0.92f) * h).roundToInt()
-                val halfW = (w * 0.08f).roundToInt().coerceAtLeast(32)
-                val halfH = (h * 0.08f).roundToInt().coerceAtLeast(32)
-                Rect(
-                    (cx - halfW).coerceIn(0, w - 1),
-                    (cy - halfH).coerceIn(0, h - 1),
-                    (cx + halfW).coerceIn(1, w),
-                    (cy + halfH).coerceIn(1, h)
-                )
-            }
+    fun clearEvCache() {
+        lastEvCameraIdentity = 0
+        lastAppliedEvIndex = null
+    }
+
+    private fun applyEvCompensationIfChanged(camera: Camera, evStops: Float) {
+        val expState = camera.cameraInfo.exposureState
+        if (!expState.isExposureCompensationSupported) return
+        val step = expState.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: (1f / 3f)
+        val range = expState.exposureCompensationRange
+        val targetIndex = (evStops / step).roundToInt().coerceIn(range.lower, range.upper)
+        val camId = System.identityHashCode(camera)
+        if (camId == lastEvCameraIdentity && lastAppliedEvIndex == targetIndex) return
+        lastEvCameraIdentity = camId
+        lastAppliedEvIndex = targetIndex
+        runCatching {
+            camera.cameraControl.setExposureCompensationIndex(targetIndex)
+        }.onFailure { err ->
+            Log.w(TAG, "setExposureCompensationIndex($targetIndex) warning: ${err.message}")
         }
-        return MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX - 1)
     }
 
     /**
-     * Converts color temperature (2000K..8000K) and Green–Magenta tint (-1..+1)
-     * into Camera2 [RggbChannelVector] gains.
+     * Converts color temperature (2000K..8000K) into strictly clamped Camera2 [RggbChannelVector] gains.
      */
-    private fun kelvinAndTintToRggbGains(kelvin: Int, tintShift: Float): RggbChannelVector {
-        val temp = (kelvin.coerceIn(2000, 8000) / 100.0)
+    private fun kelvinToRggbGains(kelvin: Int): RggbChannelVector {
+        val temp = kelvin.coerceIn(ProSettings.MIN_WB_KELVIN, ProSettings.MAX_WB_KELVIN) / 100.0
         val r: Double
         val g: Double
         val b: Double
         if (temp <= 66.0) {
             r = 255.0
             g = (99.4708025861 * ln(temp) - 161.1195681661).coerceIn(0.0, 255.0)
-            b = if (temp <= 19.0) 0.0 else (138.5177312231 * ln(temp - 10.0) - 305.0447927307).coerceIn(0.0, 255.0)
+            b = if (temp <= 19.0) {
+                0.0
+            } else {
+                (138.5177312231 * ln(temp - 10.0) - 305.0447927307).coerceIn(0.0, 255.0)
+            }
         } else {
             r = (329.698727446 * (temp - 60.0).pow(-0.1332047592)).coerceIn(0.0, 255.0)
             g = (288.1221695283 * (temp - 60.0).pow(-0.0755148492)).coerceIn(0.0, 255.0)
             b = 255.0
         }
 
-        // Invert illuminant color to compute white-balance compensation gains around 5500K neutral
         val invR = (255.0 / r.coerceAtLeast(64.0)).toFloat()
         val invG = (255.0 / g.coerceAtLeast(64.0)).toFloat()
         val invB = (255.0 / b.coerceAtLeast(64.0)).toFloat()
 
-        // Normalize around green = 1.0, then apply subtle tint shift (-1 Green .. +1 Magenta)
-        val tint = tintShift.coerceIn(-1f, 1f)
-        val gainR = ((invR / invG) * (1f + tint * 0.14f)).coerceIn(0.75f, 3.2f)
-        val gainG = (1f - tint * 0.14f).coerceIn(0.75f, 1.4f)
-        val gainB = ((invB / invG) * (1f + tint * 0.14f)).coerceIn(0.75f, 3.2f)
-        return RggbChannelVector(gainR, gainG, gainG, gainB)
+        val gainR = (invR / invG).takeIf { it.isFinite() }?.coerceIn(0.75f, 3.0f) ?: 1f
+        val gainB = (invB / invG).takeIf { it.isFinite() }?.coerceIn(0.75f, 3.0f) ?: 1f
+        return RggbChannelVector(gainR, 1f, 1f, gainB)
     }
 
     /**
@@ -457,24 +453,20 @@ object ProCamera2Helper {
     }
 
     /**
-     * Exports a Pro Mode capture (HEIF on Android 11+ / WebP or JPEG fallback, or raw DNG bytes)
-     * cleanly to the device MediaStore without requesting legacy storage permissions.
+     * Exports a lossless uncompressed sensor master PNG to `Pictures/RetCam/RAW` via MediaStore
+     * as a clean, non-stalling RAW fallback when hardware DNG is unavailable on the active stream.
      */
-    fun saveProImageToMediaStore(
+    fun saveLosslessRawFallbackToMediaStore(
         context: Context,
         bitmap: Bitmap,
-        preferHeif: Boolean,
         fileBaseName: String
     ): Uri? {
         return runCatching {
-            val useWebpLossy = preferHeif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            val mimeType = if (useWebpLossy) "image/webp" else "image/jpeg"
-            val ext = if (useWebpLossy) "webp" else "jpg"
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "$fileBaseName.$ext")
-                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$fileBaseName.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/RetCam/Pro")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/RetCam/RAW")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
             }
@@ -482,11 +474,7 @@ object ProCamera2Helper {
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
             resolver.openOutputStream(uri)?.use { out ->
                 val buffer = ByteArrayOutputStream()
-                if (useWebpLossy) {
-                    bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, buffer)
-                } else {
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, buffer)
-                }
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)
                 out.write(buffer.toByteArray())
                 out.flush()
             }
@@ -496,7 +484,7 @@ object ProCamera2Helper {
             }
             uri
         }.onFailure { err ->
-            Log.e(TAG, "Failed to export Pro image to MediaStore", err)
+            Log.e(TAG, "Failed to export lossless RAW fallback master to MediaStore", err)
         }.getOrNull()
     }
 }

@@ -109,15 +109,17 @@ fun PrintDetailScreen(
                 shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.CenterStart)
+                            .weight(1f, fill = false)
                             .clip(RoundedCornerShape(50))
                             .clickable(onClick = onBack)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -137,9 +139,12 @@ fun PrintDetailScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = palette.headerText,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
+
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
 
                     if (prints.isNotEmpty()) {
                         Text(
@@ -151,7 +156,6 @@ fun PrintDetailScreen(
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
-                                .align(Alignment.CenterEnd)
                                 .padding(end = 12.dp)
                                 .testTag("gallery_pager_counter")
                         )
@@ -216,7 +220,8 @@ fun PrintDetailScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                         PrintActionButtonsRow(

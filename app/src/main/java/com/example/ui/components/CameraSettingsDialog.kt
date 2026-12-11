@@ -188,7 +188,7 @@ fun CameraSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 600.dp)
+                    .weight(1f, fill = false)
             ) {
                 // 0. Theme Mode (System / Dark / Light)
                 item(key = "setting_theme_mode") {
@@ -623,12 +623,11 @@ private fun ThemeOptionSegment(
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) colorScheme.surface else Color.Transparent,
-        shadowElevation = if (selected) 2.dp else 0.dp,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) colorScheme.surface else Color.Transparent)
             .then(
                 if (selected) {
                     Modifier.border(1.dp, colorScheme.outline, RoundedCornerShape(8.dp))
@@ -636,19 +635,20 @@ private fun ThemeOptionSegment(
                     Modifier
                 }
             )
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 9.dp, horizontal = 6.dp),
+                .padding(vertical = 9.dp, horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) palette.accentAmber else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
             Text(
                 text = label,

@@ -198,14 +198,16 @@ fun FilmPackSheet(
                     onLoadPack = { pack ->
                         onSelectPack(pack)
                         onDismiss()
-                    }
+                    },
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
                 FilmPackCreatorContent(
                     onSaveAndLoad = { customPack ->
                         onCreateCustomPack(customPack)
                         onDismiss()
-                    }
+                    },
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
         }
@@ -220,12 +222,12 @@ private fun SheetSegmentTab(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
-        color = if (selected) colorScheme.surface else Color.Transparent,
-        shadowElevation = if (selected) 1.5.dp else 0.dp,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) colorScheme.surface else Color.Transparent)
+            .clickable(onClick = onClick)
     ) {
         Text(
             text = label,
@@ -250,7 +252,8 @@ private fun FilmPacksCarouselContent(
     loadedPackId: String,
     focusedPackId: String,
     onFocusPack: (FilmPack) -> Unit,
-    onLoadPack: (FilmPack) -> Unit
+    onLoadPack: (FilmPack) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
@@ -275,7 +278,9 @@ private fun FilmPacksCarouselContent(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Horizontal category filter pills
@@ -453,7 +458,8 @@ private fun FilmPacksCarouselContent(
                         fontWeight = FontWeight.Bold,
                         lineHeight = 16.sp,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             } else {
@@ -666,7 +672,8 @@ private fun CarouselPolaroidPreviewCard(
 
 @Composable
 private fun FilmPackCreatorContent(
-    onSaveAndLoad: (FilmPack) -> Unit
+    onSaveAndLoad: (FilmPack) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var name by remember { mutableStateOf("Custom Lab") }
     var exposureBias by remember { mutableFloatStateOf(0f) }
@@ -686,9 +693,8 @@ private fun FilmPackCreatorContent(
     val palette = LocalRetCamPalette.current
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(370.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)

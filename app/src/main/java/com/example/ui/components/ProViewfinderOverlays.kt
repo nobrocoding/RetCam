@@ -38,7 +38,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,8 +90,8 @@ fun ProViewfinderOverlays(
         .coerceIn(13, 400)
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Composition Guides (Rule of Thirds / Golden Ratio / Center Crosshair)
-        if (proSettings.compositionOverlay != CompositionOverlay.NONE) {
+        // 1. Composition Guide (Rule of Thirds Grid)
+        if (proSettings.compositionOverlay == CompositionOverlay.RULE_OF_THIRDS) {
             CompositionGuideCanvas(
                 overlay = proSettings.compositionOverlay,
                 modifier = Modifier.fillMaxSize()
@@ -104,17 +106,7 @@ fun ProViewfinderOverlays(
             )
         }
 
-        // 3. Movable Spot Metering Reticle
-        if (proSettings.meteringMode == ProMeteringMode.SPOT) {
-            MovableSpotMeterReticle(
-                spotX = proSettings.spotMeterX,
-                spotY = proSettings.spotMeterY,
-                onMove = onUpdateSpotMeter,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // 4. Top-Left Frosted Aspect Ratio Badge (e.g. 1:1)
+        // 3. Top-Left Frosted Aspect Ratio Badge (e.g. 1:1)
         ViewfinderCornerBadge(
             text = aspectFormat.shortLabel,
             onClick = onCycleAspect,
@@ -124,7 +116,7 @@ fun ProViewfinderOverlays(
                 .padding(10.dp)
         )
 
-        // 5. Top-Right Frosted Focus Mode Badge (AF-S / AF-C / MF)
+        // 4. Top-Right Frosted Focus Mode Badge (AF-S / MF)
         ViewfinderCornerBadge(
             text = proSettings.focusMode.shortLabel,
             onClick = onCycleFocusMode,
@@ -134,7 +126,7 @@ fun ProViewfinderOverlays(
                 .padding(10.dp)
         )
 
-        // 6. Bottom-Right Frosted Equivalent Focal Length / Lens Badge (e.g. 26mm / 80mm)
+        // 5. Bottom-Right Frosted Equivalent Focal Length Badge (e.g. 26mm / 80mm)
         ViewfinderCornerBadge(
             text = "${equivalentMm}mm",
             onClick = onCyclePhysicalLens,
@@ -144,91 +136,14 @@ fun ProViewfinderOverlays(
                 .padding(10.dp)
         )
 
-        // 7. Bottom-Left AE / AF Lock Indicator (when active)
-        if (proSettings.aeLocked || proSettings.afLocked) {
-            val lockText = when {
-                proSettings.aeLocked && proSettings.afLocked -> "AE/AF-L"
-                proSettings.aeLocked -> "AE-L"
-                else -> "AF-L"
-            }
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color.Black.copy(alpha = 0.62f),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp)
-                    .border(1.dp, LedAmber.copy(alpha = 0.85f), RoundedCornerShape(6.dp))
-                    .testTag("pro_lock_indicator")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = LedAmber,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Text(
-                        text = lockText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LedAmber,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
-        // 8. Focus Magnifier Loupe Pill (active while dragging MF slider)
-        if (focusLoupeActive && proSettings.focusLoupeEnabled) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.72f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
-                    .border(1.dp, LedAmber.copy(alpha = 0.85f), RoundedCornerShape(50))
-                    .testTag("pro_focus_loupe_badge")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ZoomIn,
-                        contentDescription = null,
-                        tint = LedAmber,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = String.format(Locale.US, "MF LOUPE %.1f×", proSettings.focusLoupeZoom),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
-        // 9. Intervalometer / AEB Live Progress + Stop Control
+        // 9. Intervalometer / AEB Live Progress + Stop Control (cleared horizontally from top corner badges)
         if (automationState != null) {
             Surface(
                 shape = RoundedCornerShape(50),
                 color = Color.Black.copy(alpha = 0.76f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
+                    .padding(top = 10.dp, start = 62.dp, end = 66.dp)
                     .border(1.dp, ShutterRed.copy(alpha = 0.9f), RoundedCornerShape(50))
                     .testTag("pro_automation_banner")
             ) {
@@ -250,7 +165,9 @@ fun ProViewfinderOverlays(
                         fontWeight = FontWeight.Bold,
                         color = PureWhite,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Box(
                         modifier = Modifier
@@ -281,12 +198,14 @@ private fun ViewfinderCornerBadge(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = Color(0xFF1A1A1D).copy(alpha = 0.62f),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF1A1A1D).copy(alpha = 0.64f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(testTag)
     ) {
         Text(
@@ -297,8 +216,7 @@ private fun ViewfinderCornerBadge(
             fontWeight = FontWeight.SemiBold,
             color = PureWhite,
             maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            softWrap = false
         )
     }
 }
@@ -322,32 +240,6 @@ private fun CompositionGuideCanvas(
                 drawLine(lineColor, Offset(x2, 0f), Offset(x2, size.height), strokeW)
                 drawLine(lineColor, Offset(0f, y1), Offset(size.width, y1), strokeW)
                 drawLine(lineColor, Offset(0f, y2), Offset(size.width, y2), strokeW)
-            }
-
-            CompositionOverlay.GOLDEN_RATIO -> {
-                val phiLow = 0.381966f
-                val phiHigh = 0.618034f
-                val x1 = size.width * phiLow
-                val x2 = size.width * phiHigh
-                val y1 = size.height * phiLow
-                val y2 = size.height * phiHigh
-                drawLine(lineColor, Offset(x1, 0f), Offset(x1, size.height), strokeW)
-                drawLine(lineColor, Offset(x2, 0f), Offset(x2, size.height), strokeW)
-                drawLine(lineColor, Offset(0f, y1), Offset(size.width, y1), strokeW)
-                drawLine(lineColor, Offset(0f, y2), Offset(size.width, y2), strokeW)
-            }
-
-            CompositionOverlay.CENTER_CROSSHAIR -> {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val arm = size.minDimension * 0.085f
-                val gap = size.minDimension * 0.022f
-                val color = Color.White.copy(alpha = 0.72f)
-                drawLine(color, Offset(cx - arm, cy), Offset(cx - gap, cy), 1.8f, StrokeCap.Round)
-                drawLine(color, Offset(cx + gap, cy), Offset(cx + arm, cy), 1.8f, StrokeCap.Round)
-                drawLine(color, Offset(cx, cy - arm), Offset(cx, cy - gap), 1.8f, StrokeCap.Round)
-                drawLine(color, Offset(cx, cy + gap), Offset(cx, cy + arm), 1.8f, StrokeCap.Round)
-                drawCircle(color, radius = 2.5f, center = Offset(cx, cy))
             }
 
             CompositionOverlay.NONE -> Unit

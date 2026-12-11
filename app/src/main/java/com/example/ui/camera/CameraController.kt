@@ -11,7 +11,6 @@ import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
 import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -22,7 +21,6 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
-import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -33,11 +31,13 @@ import com.example.data.model.AspectFormat
 import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.FlashMode
 import com.example.data.model.HistogramData
-import com.example.data.model.ProCaptureFormat
 import com.example.data.model.ProSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -47,8 +47,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Manages CameraX lifecycle binding, Camera2Interop Pro controls, physical multi-lens selection,
- * live ImageAnalysis histogram streaming, and high-resolution JPEG/HEIF/RAW DNG capture.
+ * Manages CameraX lifecycle binding, Camera2Interop Pro controls, live ImageAnalysis histogram
+ * streaming, and reliable non-stalling JPEG / RAW capture without rebinding on Pro Mode changes.
  */
 @OptIn(ExperimentalCamera2Interop::class)
 class CameraController(private val context: Context) {
@@ -69,14 +69,25 @@ class CameraController(private val context: Context) {
     @Volatile
     private var latestCapabilities: CameraHardwareCapabilities = CameraHardwareCapabilities()
 
+    @Volatile
+    private var histogramEnabled: Boolean = false
+
+    @Volatile
+    private var manualExposureActive: Boolean = false
+
+    @Volatile
+    private var desiredFlashMode: FlashMode = FlashMode.AUTO
+
+    fun setHistogramEnabled(enabled: Boolean) {
+        histogramEnabled = enabled
+    }
+
     fun bind(
         lifecycleOwner: LifecycleOwner,
         surfaceProvider: Preview.SurfaceProvider,
         lensFacing: Int,
         flashMode: FlashMode,
-        physicalLensId: String? = null,
         enableHistogram: Boolean = false,
-        proCaptureFormat: ProCaptureFormat = ProCaptureFormat.JPEG,
         onHistogramUpdate: (HistogramData) -> Unit = {},
         onCapabilitiesReady: (CameraHardwareCapabilities) -> Unit = {},
         onLensResolved: (Int) -> Unit = {},
@@ -85,6 +96,8 @@ class CameraController(private val context: Context) {
     ) {
         val generation = bindGeneration.incrementAndGet()
         currentLensFacing = lensFacing
+        desiredFlashMode = flashMode
+        histogramEnabled = enableHistogram
 
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
@@ -100,9 +113,10 @@ class CameraController(private val context: Context) {
                 imageAnalysis = null
                 boundCamera = null
                 imageCapture = null
+                ProCamera2Helper.clearEvCache()
                 provider.unbindAll()
 
-                val (selector, resolvedLens) = resolveCameraSelector(provider, lensFacing, physicalLensId)
+                val (selector, resolvedLens) = resolveCameraSelector(provider, lensFacing)
                     ?: run {
                         onError("No camera hardware available on this device.")
                         return@addListener
@@ -120,8 +134,6 @@ class CameraController(private val context: Context) {
                     selector = selector,
                     surfaceProvider = surfaceProvider,
                     hardwareFlashMode = hardwareFlashMode,
-                    enableHistogram = enableHistogram,
-                    proCaptureFormat = proCaptureFormat,
                     onHistogramUpdate = { data ->
                         mainExecutor.execute { onHistogramUpdate(data) }
                     }
@@ -161,23 +173,8 @@ class CameraController(private val context: Context) {
 
     private fun resolveCameraSelector(
         provider: ProcessCameraProvider,
-        lensFacing: Int,
-        physicalLensId: String?
+        lensFacing: Int
     ): Pair<CameraSelector, Int>? {
-        if (!physicalLensId.isNullOrBlank()) {
-            val specificSelector = CameraSelector.Builder()
-                .addCameraFilter { cameraInfos ->
-                    cameraInfos.filter { info ->
-                        runCatching { Camera2CameraInfo.from(info).cameraId == physicalLensId }
-                            .getOrDefault(false)
-                    }
-                }
-                .build()
-            if (runCatching { provider.hasCamera(specificSelector) }.getOrDefault(false)) {
-                return specificSelector to lensFacing
-            }
-        }
-
         val requestedSelector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
             .build()
@@ -194,19 +191,18 @@ class CameraController(private val context: Context) {
         }
     }
 
+    /**
+     * Binds Preview + standard JPEG ImageCapture + lightweight gated ImageAnalysis ONCE so
+     * toggling Pro Mode, Histogram, or JPEG/RAW NEVER unbinds or breaks ImageCapture.
+     */
     private fun bindUseCasesWithFallback(
         provider: ProcessCameraProvider,
         lifecycleOwner: LifecycleOwner,
         selector: CameraSelector,
         surfaceProvider: Preview.SurfaceProvider,
         hardwareFlashMode: Int,
-        enableHistogram: Boolean,
-        proCaptureFormat: ProCaptureFormat,
         onHistogramUpdate: (HistogramData) -> Unit
     ): BoundBundle {
-        val wantRawOutput = proCaptureFormat == ProCaptureFormat.RAW_DNG ||
-            proCaptureFormat == ProCaptureFormat.RAW_PLUS_JPEG
-
         return runCatching {
             val resolutionSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
@@ -217,29 +213,17 @@ class CameraController(private val context: Context) {
                 .build()
                 .apply { setSurfaceProvider(surfaceProvider) }
 
-            val captureBuilder = ImageCapture.Builder()
+            val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(hardwareFlashMode)
                 .setResolutionSelector(resolutionSelector)
+                .build()
 
-            if (wantRawOutput) {
-                val targetOutput = if (proCaptureFormat == ProCaptureFormat.RAW_DNG) {
-                    ImageCapture.OUTPUT_FORMAT_RAW
-                } else {
-                    ImageCapture.OUTPUT_FORMAT_RAW_JPEG
-                }
-                runCatching { captureBuilder.setOutputFormat(targetOutput) }
-            }
-
-            val capture = captureBuilder.build()
-            val analysis = if (enableHistogram) buildHistogramAnalysis(onHistogramUpdate) else null
-            val useCases = mutableListOf<UseCase>(preview, capture).apply {
-                if (analysis != null) add(analysis)
-            }
-            val camera = provider.bindToLifecycle(lifecycleOwner, selector, *useCases.toTypedArray())
+            val analysis = buildHistogramAnalysis(onHistogramUpdate)
+            val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, analysis)
             BoundBundle(camera, preview, capture, analysis)
         }.recoverCatching {
-            // Fallback without strict RAW output or ResolutionSelector on limited sensors/emulators
+            // Fallback 1: remove strict ResolutionSelector constraints on limited HALs/emulators
             provider.unbindAll()
             val preview = Preview.Builder()
                 .build()
@@ -248,12 +232,21 @@ class CameraController(private val context: Context) {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(hardwareFlashMode)
                 .build()
-            val analysis = if (enableHistogram) buildHistogramAnalysis(onHistogramUpdate) else null
-            val useCases = mutableListOf<UseCase>(preview, capture).apply {
-                if (analysis != null) add(analysis)
-            }
-            val camera = provider.bindToLifecycle(lifecycleOwner, selector, *useCases.toTypedArray())
+            val analysis = buildHistogramAnalysis(onHistogramUpdate)
+            val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, analysis)
             BoundBundle(camera, preview, capture, analysis)
+        }.recoverCatching {
+            // Fallback 2: guaranteed 2-stream binding (Preview + ImageCapture) if 3 streams exceed HAL limit
+            provider.unbindAll()
+            val preview = Preview.Builder()
+                .build()
+                .apply { setSurfaceProvider(surfaceProvider) }
+            val capture = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setFlashMode(hardwareFlashMode)
+                .build()
+            val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+            BoundBundle(camera, preview, capture, null)
         }.getOrThrow()
     }
 
@@ -275,8 +268,9 @@ class CameraController(private val context: Context) {
             .apply {
                 setAnalyzer(analysisExecutor) { image ->
                     try {
+                        if (!histogramEnabled) return@setAnalyzer
                         val now = System.currentTimeMillis()
-                        if (now - lastHistogramMs.get() >= 85L) {
+                        if (now - lastHistogramMs.get() >= 90L) {
                             lastHistogramMs.set(now)
                             val data = ProCamera2Helper.computeHistogramFromYuv(image)
                             onHistogramUpdate(data)
@@ -290,28 +284,35 @@ class CameraController(private val context: Context) {
 
     fun applyProSettings(
         proModeEnabled: Boolean,
-        settings: ProSettings,
-        evOverrideStops: Float? = null
+        settings: ProSettings
     ) {
         val camera = boundCamera ?: return
+        val caps = latestCapabilities
         if (!proModeEnabled) {
+            manualExposureActive = false
             ProCamera2Helper.resetToAuto(camera)
         } else {
+            manualExposureActive = settings.hasManualExposure && caps.supportsManualSensor
             ProCamera2Helper.applyProSettings(
                 camera = camera,
                 settings = settings,
-                capabilities = latestCapabilities,
-                evOverrideStops = evOverrideStops
+                capabilities = caps
             )
         }
+        // Sync ImageCapture hardware flash mode so AE precapture never deadlocks under CONTROL_AE_MODE_OFF
+        imageCapture?.flashMode = effectiveHardwareFlashMode(desiredFlashMode)
     }
 
     fun updateFlashMode(flashMode: FlashMode) {
+        desiredFlashMode = flashMode
         imageCapture?.flashMode = effectiveHardwareFlashMode(flashMode)
     }
 
     private fun effectiveHardwareFlashMode(flashMode: FlashMode): Int {
-        return if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) {
+        // Disable hardware flash precapture on front lens OR when manual ISO/Shutter (AE_MODE_OFF)
+        // is active, because CameraX AE precapture waits for AE_STATE_CONVERGED which never fires
+        // when CONTROL_AE_MODE_OFF is set via Camera2Interop.
+        return if (currentLensFacing == CameraSelector.LENS_FACING_FRONT || manualExposureActive) {
             ImageCapture.FLASH_MODE_OFF
         } else {
             flashMode.toCameraXFlashMode()
@@ -333,10 +334,12 @@ class CameraController(private val context: Context) {
         runCatching {
             val factory = SurfaceOrientedMeteringPointFactory(viewWidth, viewHeight)
             val point = factory.createPoint(x, y)
-            val action = FocusMeteringAction.Builder(
-                point,
+            val flags = if (manualExposureActive) {
+                FocusMeteringAction.FLAG_AF
+            } else {
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-            )
+            }
+            val action = FocusMeteringAction.Builder(point, flags)
                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
                 .build()
             camera.cameraControl.startFocusAndMetering(action)
@@ -346,48 +349,64 @@ class CameraController(private val context: Context) {
     }
 
     /**
-     * Captures a genuine DNG RAW file via CameraX 1.5 [ImageCapture.OutputFileOptions] when the
-     * active sensor supports RAW output, saving directly into MediaStore (`Pictures/RetCam/RAW`).
-     * Returns the saved DNG [Uri] or `null` if RAW output is not supported on this device.
+     * Captures a genuine DNG RAW file if the bound ImageCapture stream supports RAW output,
+     * with a strict timeout, or cleanly falls back to exporting the lossless ungraded sensor
+     * master PNG to `Pictures/RetCam/RAW` without ever stalling or rebinding ImageCapture.
      */
-    suspend fun captureRawDngIfSupported(displayNameBase: String): Uri? {
-        val capture = imageCapture ?: return null
-        if (!latestCapabilities.supportsRawCapture) return null
-        val format = capture.outputFormat
-        if (format != ImageCapture.OUTPUT_FORMAT_RAW && format != ImageCapture.OUTPUT_FORMAT_RAW_JPEG) {
-            return null
-        }
+    suspend fun exportRawDngOrFallback(
+        displayNameBase: String,
+        ungradedSensorBitmap: Bitmap
+    ): Pair<Uri?, Boolean> {
+        val capture = imageCapture
+        val canCaptureDirectDng = capture != null &&
+            latestCapabilities.supportsRawCapture &&
+            capture.outputFormat == ImageCapture.OUTPUT_FORMAT_RAW
 
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "$displayNameBase.dng")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/RetCam/RAW")
+        if (canCaptureDirectDng && capture != null) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$displayNameBase.dng")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/RetCam/RAW")
+                }
             }
-        }
-        val dngOptions = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            values
-        ).build()
+            val dngOptions = ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            ).build()
 
-        return runCatching {
-            suspendCancellableCoroutine<Uri?> { cont ->
-                capture.takePicture(
-                    dngOptions,
-                    captureExecutor,
-                    object : ImageCapture.OnImageSavedCallback {
-                        override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                            if (cont.isActive) cont.resume(outputFileResults.savedUri)
-                        }
+            val dngUri = withTimeoutOrNull(RAW_CAPTURE_TIMEOUT_MS) {
+                runCatching {
+                    suspendCancellableCoroutine<Uri?> { cont ->
+                        capture.takePicture(
+                            dngOptions,
+                            captureExecutor,
+                            object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                    if (cont.isActive) cont.resume(outputFileResults.savedUri)
+                                }
 
-                        override fun onError(exception: ImageCaptureException) {
-                            if (cont.isActive) cont.resume(null)
-                        }
+                                override fun onError(exception: ImageCaptureException) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+                        )
                     }
-                )
+                }.getOrNull()
             }
-        }.getOrNull()
+            if (dngUri != null) return dngUri to true
+        }
+
+        // Clean lossless fallback: export ungraded sensor master PNG to Pictures/RetCam/RAW
+        val fallbackUri = withContext(Dispatchers.IO) {
+            ProCamera2Helper.saveLosslessRawFallbackToMediaStore(
+                context = context,
+                bitmap = ungradedSensorBitmap,
+                fileBaseName = displayNameBase
+            )
+        }
+        return fallbackUri to false
     }
 
     suspend fun captureBitmap(
@@ -395,26 +414,34 @@ class CameraController(private val context: Context) {
         flashMode: FlashMode = FlashMode.OFF
     ): Bitmap {
         val capture = imageCapture ?: error("Camera is not ready yet.")
+        desiredFlashMode = flashMode
         capture.flashMode = effectiveHardwareFlashMode(flashMode)
-        val rawProxy = suspendCancellableCoroutine<ImageProxy> { cont ->
-            capture.takePicture(
-                captureExecutor,
-                object : ImageCapture.OnImageCapturedCallback() {
-                    override fun onCaptureSuccess(image: ImageProxy) {
-                        if (cont.isActive) {
-                            cont.resume(image)
-                        } else {
-                            image.close()
-                        }
-                    }
 
-                    override fun onError(exception: ImageCaptureException) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(exception)
+        val rawProxy = try {
+            withTimeout(CAPTURE_TIMEOUT_MS) {
+                suspendCancellableCoroutine<ImageProxy> { cont ->
+                    capture.takePicture(
+                        captureExecutor,
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                if (cont.isActive) {
+                                    cont.resume(image)
+                                } else {
+                                    image.close()
+                                }
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                if (cont.isActive) {
+                                    cont.resumeWithException(exception)
+                                }
+                            }
                         }
-                    }
+                    )
                 }
-            )
+            }
+        } catch (_: TimeoutCancellationException) {
+            throw IllegalStateException("Shutter timed out. Try resetting manual controls to Auto.")
         }
 
         return withContext(Dispatchers.Default) {
@@ -442,6 +469,9 @@ class CameraController(private val context: Context) {
 
     fun unbind() {
         bindGeneration.incrementAndGet()
+        histogramEnabled = false
+        manualExposureActive = false
+        ProCamera2Helper.clearEvCache()
         previewUseCase?.setSurfaceProvider(null)
         previewUseCase = null
         imageAnalysis?.clearAnalyzer()
@@ -505,5 +535,7 @@ class CameraController(private val context: Context) {
     companion object {
         private const val TAG = "CameraController"
         private const val MAX_OUTPUT_LONG_EDGE_PX = 1080
+        private const val CAPTURE_TIMEOUT_MS = 10_000L
+        private const val RAW_CAPTURE_TIMEOUT_MS = 5_000L
     }
 }

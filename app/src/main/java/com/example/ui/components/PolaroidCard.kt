@@ -441,7 +441,8 @@ private fun CircularPrintActionButton(
             fontWeight = FontWeight.Medium,
             color = colorScheme.onSurfaceVariant,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

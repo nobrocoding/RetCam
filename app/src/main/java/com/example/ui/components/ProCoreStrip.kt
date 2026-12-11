@@ -8,17 +8,21 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,18 +57,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.HistogramData
 import com.example.data.model.HistogramMode
+import com.example.data.model.ProCaptureFormat
 import com.example.data.model.ProControlTab
 import com.example.data.model.ProCoreControl
 import com.example.data.model.ProFocusMode
-import com.example.data.model.ProMeteringMode
 import com.example.data.model.ProSettings
 import com.example.data.model.WbPreset
-import com.example.data.model.ZebraMode
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LocalRetCamPalette
@@ -83,7 +88,9 @@ fun ProTopBarHistogram(
     data: HistogramData,
     mode: HistogramMode,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    width: Dp = 74.dp,
+    height: Dp = 40.dp
 ) {
     val palette = LocalRetCamPalette.current
     val bgColor = if (palette.isDark) Color(0xFF202227) else Color(0xFFE8E3D7)
@@ -92,7 +99,7 @@ fun ProTopBarHistogram(
 
     Box(
         modifier = modifier
-            .size(width = 74.dp, height = 40.dp)
+            .size(width = width, height = height)
             .clip(RoundedCornerShape(7.dp))
             .background(bgColor)
             .border(1.1.dp, borderColor, RoundedCornerShape(7.dp))
@@ -181,87 +188,93 @@ fun ProCoreControlStrip(
         normalizedValueForControl(selectedControl, settings, capabilities)
     }
 
-    val hasActiveExtraAssist = settings.aebEnabled ||
-        settings.intervalometerEnabled ||
-        settings.aeLocked ||
-        settings.afLocked ||
-        settings.meteringMode != ProMeteringMode.MATRIX ||
-        settings.zebraMode != ZebraMode.OFF ||
-        settings.customLutPath != null
+    val hasActiveExtraAssist = settings.intervalometerEnabled ||
+        settings.captureFormat == ProCaptureFormat.RAW_DNG
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .testTag("pro_core_control_strip"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .testTag("pro_core_control_strip")
     ) {
-        // 1. Five Core Pro Readout Columns: ISO | SHUTTER | EV | MF | WB
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ProCoreControl.entries.forEach { control ->
-                val isSelected = control == selectedControl
-                val isAuto = settings.isCoreControlAuto(control)
-                val valueText = settings.formattedCoreValue(control)
+        val isNarrow = maxWidth < 360.dp
+        val labelFontSize = if (isNarrow) 8.5.sp else 9.5.sp
+        val valueFontSize = if (isNarrow) 11.5.sp else 13.sp
+        val horizontalPad = if (isNarrow) 8.dp else 12.dp
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (isSelected) {
-                                // Tapping an already-selected column toggles its per-setting Auto mode
-                                onToggleAuto(control)
-                            } else {
-                                onSelectControl(control)
-                            }
-                        }
-                        .padding(vertical = 3.dp)
-                        .testTag("pro_core_col_${control.name.lowercase()}")
-                ) {
-                    Text(
-                        text = control.label,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.6.sp,
-                        color = if (isSelected) LedAmber else Color(0xFF96969E),
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    Text(
-                        text = valueText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            isSelected && !isAuto -> PureWhite
-                            isSelected && isAuto -> LedAmber
-                            !isAuto -> PureWhite.copy(alpha = 0.92f)
-                            else -> Color(0xFFB5B5BD)
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Box(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPad),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // 1. Five Core Pro Readout Columns: ISO | SHUTTER | EV | MF | WB
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProCoreControl.entries.forEach { control ->
+                    val isSelected = control == selectedControl
+                    val isAuto = settings.isCoreControlAuto(control)
+                    val valueText = settings.formattedCoreValue(control)
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .width(18.dp)
-                            .height(2.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) LedAmber else Color.Transparent)
-                    )
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (isSelected) {
+                                    // Tapping an already-selected column toggles its per-setting Auto mode
+                                    onToggleAuto(control)
+                                } else {
+                                    onSelectControl(control)
+                                }
+                            }
+                            .padding(horizontal = 2.dp, vertical = 3.dp)
+                            .testTag("pro_core_col_${control.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = control.label,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = labelFontSize,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            letterSpacing = if (isNarrow) 0.3.sp else 0.6.sp,
+                            color = if (isSelected) LedAmber else Color(0xFF96969E),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = valueText,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = valueFontSize,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                isSelected && !isAuto -> PureWhite
+                                isSelected && isAuto -> LedAmber
+                                !isAuto -> PureWhite.copy(alpha = 0.92f)
+                                else -> Color(0xFFB5B5BD)
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(2.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) LedAmber else Color.Transparent)
+                        )
+                    }
                 }
             }
-        }
 
         // 2. Per-Setting AUTO pill + Fine Horizontal Precision Tick-Slider + Assists/Tools button
         Row(
@@ -358,6 +371,7 @@ fun ProCoreControlStrip(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -467,25 +481,29 @@ private fun normalizedValueForControl(
 ): Float {
     return when (control) {
         ProCoreControl.ISO -> {
-            val minLog = ln(capabilities.isoRange.first.coerceAtLeast(25).toDouble())
-            val maxLog = ln(capabilities.isoRange.last.coerceAtLeast(100).toDouble())
+            val isoMin = capabilities.isoRange.first.coerceAtLeast(1)
+            val isoMax = capabilities.isoRange.last.coerceAtLeast(isoMin + 1)
+            val minLog = ln(isoMin.toDouble())
+            val maxLog = ln(isoMax.toDouble())
             val span = (maxLog - minLog).coerceAtLeast(0.01)
-            val currentLog = ln(settings.isoValue.coerceIn(capabilities.isoRange).toDouble())
+            val currentLog = ln(settings.isoValue.coerceIn(isoMin, isoMax).toDouble())
             ((currentLog - minLog) / span).toFloat().coerceIn(0f, 1f)
         }
 
         ProCoreControl.SHUTTER -> {
-            val minLog = ln(capabilities.shutterRangeNs.first.coerceAtLeast(10_000L).toDouble())
-            val maxLog = ln(capabilities.shutterRangeNs.last.coerceAtLeast(1_000_000L).toDouble())
+            val sMin = capabilities.shutterRangeNs.first.coerceAtLeast(1_000L)
+            val sMax = capabilities.shutterRangeNs.last.coerceAtLeast(sMin + 1_000L)
+            val minLog = ln(sMin.toDouble())
+            val maxLog = ln(sMax.toDouble())
             val span = (maxLog - minLog).coerceAtLeast(0.01)
-            val currentLog = ln(settings.shutterSpeedNs.coerceIn(capabilities.shutterRangeNs).toDouble())
+            val currentLog = ln(settings.shutterSpeedNs.coerceIn(sMin, sMax).toDouble())
             ((currentLog - minLog) / span).toFloat().coerceIn(0f, 1f)
         }
 
         ProCoreControl.EV -> {
-            val minEv = capabilities.evRangeStops.start.coerceAtMost(-1f)
-            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(1f)
-            val value = if (settings.evAuto) 0f else settings.evCompensationStops
+            val minEv = capabilities.evRangeStops.start.coerceAtMost(-0.33f)
+            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
+            val value = if (settings.evAuto) 0f else settings.evCompensationStops.coerceIn(minEv, maxEv)
             ((value - minEv) / (maxEv - minEv)).coerceIn(0f, 1f)
         }
 
@@ -494,7 +512,9 @@ private fun normalizedValueForControl(
         }
 
         ProCoreControl.WB -> {
-            ((settings.wbKelvin - 2000f) / 6000f).coerceIn(0f, 1f)
+            ((settings.wbKelvin.coerceIn(ProSettings.MIN_WB_KELVIN, ProSettings.MAX_WB_KELVIN) -
+                ProSettings.MIN_WB_KELVIN.toFloat()) /
+                (ProSettings.MAX_WB_KELVIN - ProSettings.MIN_WB_KELVIN).toFloat()).coerceIn(0f, 1f)
         }
     }
 }
@@ -508,26 +528,33 @@ private fun applyNormalizedControlValue(
     val t = normalized.coerceIn(0f, 1f)
     when (control) {
         ProCoreControl.ISO -> {
-            val minLog = ln(capabilities.isoRange.first.coerceAtLeast(25).toDouble())
-            val maxLog = ln(capabilities.isoRange.last.coerceAtLeast(100).toDouble())
+            val isoMin = capabilities.isoRange.first.coerceAtLeast(1)
+            val isoMax = capabilities.isoRange.last.coerceAtLeast(isoMin + 1)
+            val minLog = ln(isoMin.toDouble())
+            val maxLog = ln(isoMax.toDouble())
             val rawIso = kotlin.math.exp(minLog + t * (maxLog - minLog)).roundToInt()
-            val stepped = ((rawIso + 25) / 50 * 50).coerceIn(capabilities.isoRange)
+            val stepped = ((rawIso + 25) / 50 * 50).coerceIn(isoMin, isoMax)
             onUpdateSettings { it.copy(isoAuto = false, isoValue = stepped) }
         }
 
         ProCoreControl.SHUTTER -> {
-            val minLog = ln(capabilities.shutterRangeNs.first.coerceAtLeast(10_000L).toDouble())
-            val maxLog = ln(capabilities.shutterRangeNs.last.coerceAtLeast(1_000_000L).toDouble())
+            val sMin = capabilities.shutterRangeNs.first.coerceAtLeast(1_000L)
+            val sMax = capabilities.shutterRangeNs.last.coerceAtLeast(sMin + 1_000L)
+            val minLog = ln(sMin.toDouble())
+            val maxLog = ln(sMax.toDouble())
             val ns = kotlin.math.exp(minLog + t * (maxLog - minLog)).toLong()
-                .coerceIn(capabilities.shutterRangeNs)
+                .coerceIn(sMin, sMax)
             onUpdateSettings { it.copy(shutterAuto = false, shutterSpeedNs = ns) }
         }
 
         ProCoreControl.EV -> {
-            val minEv = capabilities.evRangeStops.start.coerceAtMost(-1f)
-            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(1f)
+            val minEv = capabilities.evRangeStops.start.coerceAtMost(-0.33f)
+            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
             val rawEv = minEv + t * (maxEv - minEv)
-            val snappedEv = (rawEv * 3f).roundToInt() / 3f
+            val snappedEv = ((rawEv * 3f).roundToInt() / 3f).coerceIn(
+                capabilities.evRangeStops.start,
+                capabilities.evRangeStops.endInclusive
+            )
             onUpdateSettings { it.copy(evAuto = false, evCompensationStops = snappedEv) }
         }
 
@@ -541,12 +568,13 @@ private fun applyNormalizedControlValue(
         }
 
         ProCoreControl.WB -> {
-            val kelvin = ((2000f + t * 6000f) / 100f).roundToInt() * 100
+            val span = (ProSettings.MAX_WB_KELVIN - ProSettings.MIN_WB_KELVIN).toFloat()
+            val kelvin = ((ProSettings.MIN_WB_KELVIN + t * span) / 100f).roundToInt() * 100
             onUpdateSettings {
                 it.copy(
                     wbAuto = false,
                     wbPreset = WbPreset.CUSTOM,
-                    wbKelvin = kelvin.coerceIn(2000, 8000)
+                    wbKelvin = kelvin.coerceIn(ProSettings.MIN_WB_KELVIN, ProSettings.MAX_WB_KELVIN)
                 )
             }
         }
@@ -598,6 +626,8 @@ fun ProToolsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)

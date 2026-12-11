@@ -281,10 +281,11 @@ fun GalleryScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
                                 .clickable(onClick = onBack)
                                 .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -305,9 +306,12 @@ fun GalleryScreen(
                                 lineHeight = 18.sp,
                                 color = palette.headerText,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        Spacer(modifier = Modifier.weight(1f))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -327,6 +331,7 @@ fun GalleryScreen(
                                 color = palette.headerMuted,
                                 maxLines = 1,
                                 softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(
                                     end = if (uiState.recycleBinEnabled) 0.dp else 8.dp
                                 )
@@ -799,6 +804,7 @@ private fun RecycleBinPrintRow(
                 )
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -809,7 +815,9 @@ private fun RecycleBinPrintRow(
                         lineHeight = 13.sp,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
                         color = palette.accentAmber.copy(alpha = 0.16f),
@@ -824,6 +832,7 @@ private fun RecycleBinPrintRow(
                             color = palette.accentAmber,
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -840,7 +849,7 @@ private fun RecycleBinPrintRow(
                             contentColor = colorScheme.surface
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("restore_print_button_${print.id}")
@@ -848,7 +857,7 @@ private fun RecycleBinPrintRow(
                         Icon(
                             imageVector = Icons.Rounded.RestoreFromTrash,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -856,7 +865,8 @@ private fun RecycleBinPrintRow(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -867,7 +877,7 @@ private fun RecycleBinPrintRow(
                         ),
                         border = androidx.compose.foundation.BorderStroke(1.dp, ShutterRed.copy(alpha = 0.65f)),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("permanent_delete_button_${print.id}")
@@ -875,7 +885,7 @@ private fun RecycleBinPrintRow(
                         Icon(
                             imageVector = Icons.Rounded.DeleteForever,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -883,7 +893,8 @@ private fun RecycleBinPrintRow(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -994,7 +1005,8 @@ private fun GalleryPolaroidTile(
                             color = PaperMutedInk.copy(alpha = 0.78f),
                             textAlign = if (isPhotoBooth) TextAlign.Center else TextAlign.Start,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

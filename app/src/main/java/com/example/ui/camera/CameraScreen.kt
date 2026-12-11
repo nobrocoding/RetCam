@@ -1462,7 +1462,11 @@ fun CameraScreen(
         )
     }
 
-    if (uiState.showSettingsDialog) {
+    AnimatedVisibility(
+        visible = uiState.showSettingsDialog,
+        enter = slideInHorizontally(animationSpec = tween(240)) { it / 3 } + fadeIn(tween(200)),
+        exit = slideOutHorizontally(animationSpec = tween(200)) { it / 3 } + fadeOut(tween(160))
+    ) {
         CameraSettingsDialog(
             themeMode = uiState.themeMode,
             isSoundMuted = uiState.isSoundMuted,

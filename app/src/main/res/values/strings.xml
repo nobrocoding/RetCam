@@ -63,8 +63,12 @@
     <string name="load_pack_cta">Load Pack</string>
     <string name="flip_to_write_hint">Tap print to write a secret note</string>
     <string name="flip_to_front_hint">Tap print to view photo</string>
-    <string name="settings_title">Camera Settings</string>
+    <string name="settings_title">Settings</string>
     <string name="settings_button_desc">Open camera settings</string>
+    <string name="settings_section_appearance">APPEARANCE</string>
+    <string name="settings_section_camera_feedback">CAMERA &amp; FEEDBACK</string>
+    <string name="settings_section_film_packs">FILM PACKS</string>
+    <string name="settings_section_about">ABOUT</string>
     <string name="settings_mechanical_sounds">Mechanical Sounds</string>
     <string name="settings_sounds_on_subtitle">Shutter, roller motor, cartridge, and switches active</string>
     <string name="settings_sounds_muted_subtitle">All camera sound effects muted</string>
@@ -72,7 +76,7 @@
     <string name="recycle_bin_pill_desc">Open Recycle Bin</string>
     <string name="recycle_bin_exit_desc">Back to Prints</string>
     <string name="open_in_gallery">Open in Gallery</string>
-    <string name="settings_action_popups">Action Pop-ups</string>
+    <string name="settings_action_popups">Action Pop-ups (Open in Gallery)</string>
     <string name="settings_action_popups_on">Show \"Open in Gallery\" and action pills</string>
     <string name="settings_action_popups_off">Action pop-up pills are hidden</string>
     <string name="settings_recycle_bin">10-Day Recycle Bin</string>
@@ -91,8 +95,13 @@
     <string name="theme_mode_dark">Dark</string>
     <string name="theme_mode_light">Light</string>
     <string name="settings_about_title">About</string>
-    <string name="settings_about_disclaimer">Independent app, not affiliated with Polaroid, Kodak, Fujifilm, Ilford, or Eight Shot.</string>
+    <string name="settings_about_disclaimer">RETCAM is an independent analog camera simulation app.\nNot affiliated with Polaroid.</string>
     <string name="settings_github_repo">GitHub Repository</string>
+    <string name="settings_download_release">Download the latest release</string>
+    <string name="settings_report_issues">Report issues or bugs</string>
+    <string name="settings_licensed_under">Licensed under MIT &amp; Apache 2.0</string>
+    <string name="settings_license_mit">MIT License</string>
+    <string name="settings_license_apache">Apache 2.0 License</string>
     <string name="settings_made_by_tag">Made by @nobrocoding</string>
     <string name="settings_footer_built_with">Built with</string>
     <string name="settings_footer_in_india">in India</string>

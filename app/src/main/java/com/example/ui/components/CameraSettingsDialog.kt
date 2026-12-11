@@ -1,9 +1,13 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -15,51 +19,50 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Theaters
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,8 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +83,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,20 +95,28 @@ import com.example.data.model.FilmPack
 import com.example.data.model.ThemeMode
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SettingsStripeOrange
+import com.example.ui.theme.SettingsStripeRed
+import com.example.ui.theme.SettingsStripeTeal
+import com.example.ui.theme.SettingsStripeYellow
+import com.example.ui.theme.ShutterRed
 import java.util.Locale
 
 private const val RETCAM_GITHUB_URL = "https://github.com/nobrocoding/RetCam"
+private const val RETCAM_RELEASES_URL = "https://github.com/nobrocoding/RetCam/releases"
+private const val RETCAM_ISSUES_URL = "https://github.com/nobrocoding/RetCam/issues"
+private const val RETCAM_MIT_LICENSE_URL = "https://github.com/nobrocoding/RetCam/blob/main/LICENSE-MIT"
+private const val RETCAM_APACHE_LICENSE_URL = "https://github.com/nobrocoding/RetCam/blob/main/LICENSE-APACHE"
 
 /**
- * Tactile Settings bottom sheet adapting cleanly to Light and Dark themes:
- * - Theme Mode selector (System / Dark / Light)
- * - Action Pop-ups ("Open in Gallery" & floating action pills) toggle
- * - 10-Day Recycle Bin toggle (immediate delete when OFF)
- * - Mechanical Sounds toggle
- * - Customize Film Scroller checklist for all film packs
- * - About section with affiliation disclaimer, clickable GitHub Repository link, and creator tag
+ * Full-screen tactile RetCam Settings screen adapting seamlessly to Light, Dark, and System themes:
+ * - Top 4-color warm retro rainbow stripe, back arrow, and centered geometric SETTINGS wordmark
+ * - APPEARANCE: 3-option segmented pill selector (System | Dark | Light)
+ * - CAMERA & FEEDBACK: Mechanical Sounds, Action Pop-ups (Open in Gallery), 10-Day Recycle Bin
+ * - FILM PACKS: Expandable "Customize Film Scroller" checklist
+ * - ABOUT: GitHub Repository, Releases, Issues, MIT & Apache 2.0 License links, creator badge & disclaimer
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraSettingsDialog(
     themeMode: ThemeMode,
@@ -120,140 +133,96 @@ fun CameraSettingsDialog(
     onShowAllFilmPacks: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
     val soundsEnabled = !isSoundMuted
     val visibleCount = allFilmPacks.count { it.id !in hiddenFilmPackIds }
     var isFilmSelectorExpanded by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colorScheme.background,
-        contentColor = colorScheme.onBackground,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 12.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.outline)
+    BackHandler(onBack = onDismiss)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.settingsBackground)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
             )
-        },
-        modifier = Modifier.testTag("camera_settings_dialog")
+            .testTag("camera_settings_dialog")
     ) {
-        Column(
+        // 1. Top 4-color rainbow stripe spanning the status bar safe area
+        SettingsRainbowStripe()
+
+        // 2. Crisp top header bar with back arrow and centered geometric SETTINGS wordmark
+        SettingsHeaderBar(onBack = onDismiss)
+
+        // 3. Scrollable settings content constrained for tablets/foldables
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .weight(1f),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Sheet Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp)
-                    .padding(bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    lineHeight = 28.sp,
-                    color = colorScheme.onBackground
-                )
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("settings_done_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.keep_in_gallery),
-                        style = MaterialTheme.typography.labelLarge,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.accentAmber
-                    )
-                }
-            }
-
             LazyColumn(
                 contentPadding = PaddingValues(
-                    start = 22.dp,
-                    end = 22.dp,
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 20.dp,
                     bottom = 28.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .widthIn(max = 600.dp)
+                    .navigationBarsPadding()
             ) {
-                // 0. Theme Mode (System / Dark / Light)
-                item(key = "setting_theme_mode") {
-                    ThemeModeSelectorCard(
+                // APPEARANCE
+                item(key = "section_appearance") {
+                    SettingsSectionHeader(title = stringResource(R.string.settings_section_appearance))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AppearanceSegmentedCard(
                         selectedMode = themeMode,
                         onSelectMode = onSelectThemeMode
                     )
+                    Spacer(modifier = Modifier.height(22.dp))
                 }
 
-                // 1. Action Pop-ups Toggle
-                item(key = "setting_action_popups") {
-                    SettingsToggleCard(
-                        icon = if (actionPopupsEnabled) {
-                            Icons.Rounded.NotificationsActive
-                        } else {
-                            Icons.Rounded.NotificationsOff
-                        },
-                        title = stringResource(R.string.settings_action_popups),
-                        subtitle = stringResource(
-                            if (actionPopupsEnabled) R.string.settings_action_popups_on
-                            else R.string.settings_action_popups_off
-                        ),
-                        checked = actionPopupsEnabled,
-                        onCheckedChange = onToggleActionPopups,
-                        switchTestTag = "action_popups_switch"
-                    )
+                // CAMERA & FEEDBACK
+                item(key = "section_camera_feedback") {
+                    SettingsSectionHeader(title = stringResource(R.string.settings_section_camera_feedback))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsElevatedCard {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_mechanical_sounds),
+                            checked = soundsEnabled,
+                            onCheckedChange = { enabled -> onToggleMute(!enabled) },
+                            switchTestTag = "sound_mute_switch"
+                        )
+                        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_action_popups),
+                            checked = actionPopupsEnabled,
+                            onCheckedChange = onToggleActionPopups,
+                            switchTestTag = "action_popups_switch"
+                        )
+                        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_recycle_bin),
+                            checked = recycleBinEnabled,
+                            onCheckedChange = onToggleRecycleBin,
+                            switchTestTag = "recycle_bin_switch"
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(22.dp))
                 }
 
-                // 2. 10-Day Recycle Bin Toggle
-                item(key = "setting_recycle_bin") {
-                    SettingsToggleCard(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = stringResource(R.string.settings_recycle_bin),
-                        subtitle = stringResource(
-                            if (recycleBinEnabled) R.string.settings_recycle_bin_on
-                            else R.string.settings_recycle_bin_off
-                        ),
-                        checked = recycleBinEnabled,
-                        onCheckedChange = onToggleRecycleBin,
-                        switchTestTag = "recycle_bin_switch"
-                    )
-                }
-
-                // 3. Mechanical Sounds Toggle
-                item(key = "setting_mechanical_sounds") {
-                    SettingsToggleCard(
-                        icon = if (soundsEnabled) {
-                            Icons.AutoMirrored.Rounded.VolumeUp
-                        } else {
-                            Icons.AutoMirrored.Rounded.VolumeOff
-                        },
-                        title = stringResource(R.string.settings_mechanical_sounds),
-                        subtitle = stringResource(
-                            if (soundsEnabled) R.string.settings_sounds_on_subtitle
-                            else R.string.settings_sounds_muted_subtitle
-                        ),
-                        checked = soundsEnabled,
-                        onCheckedChange = { enabled -> onToggleMute(!enabled) },
-                        switchTestTag = "sound_mute_switch"
-                    )
-                }
-
-                // 4. Collapsible Customize Film Scroller Card
-                item(key = "setting_film_scroller") {
-                    CollapsibleFilmScrollerCard(
+                // FILM PACKS
+                item(key = "section_film_packs") {
+                    SettingsSectionHeader(title = stringResource(R.string.settings_section_film_packs))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FilmScrollerSettingsCard(
                         expanded = isFilmSelectorExpanded,
                         allFilmPacks = allFilmPacks,
                         hiddenFilmPackIds = hiddenFilmPackIds,
@@ -265,129 +234,40 @@ fun CameraSettingsDialog(
                         onToggleFilmPackVisibility = onToggleFilmPackVisibility,
                         onShowAllFilmPacks = onShowAllFilmPacks
                     )
+                    Spacer(modifier = Modifier.height(22.dp))
                 }
 
-                // 5. About section: GitHub Repository link, disclaimer, and creator tag
-                item(key = "setting_about_section") {
-                    Column(
+                // ABOUT
+                item(key = "section_about") {
+                    SettingsSectionHeader(title = stringResource(R.string.settings_section_about))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AboutSettingsCard(
+                        onOpenUrl = { url -> openExternalUrl(context, url) }
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+
+                // Bottom Disclaimer
+                item(key = "section_disclaimer") {
+                    Text(
+                        text = stringResource(R.string.settings_about_disclaimer),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = palette.settingsMutedInk,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = palette.accentAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_about_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 19.sp,
-                                color = colorScheme.onBackground
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
-                                .testTag("settings_about_card")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                // Clickable GitHub Repository link row
-                                Surface(
-                                    onClick = {
-                                        runCatching {
-                                            val intent = Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse(RETCAM_GITHUB_URL)
-                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            context.startActivity(intent)
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, colorScheme.outline, RoundedCornerShape(11.dp))
-                                        .testTag("settings_github_repo_link")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Code,
-                                                contentDescription = null,
-                                                tint = palette.accentAmber,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                                Text(
-                                                    text = stringResource(R.string.settings_github_repo),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    lineHeight = 18.sp,
-                                                    color = colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "github.com/nobrocoding/RetCam",
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontSize = 10.sp,
-                                                    lineHeight = 13.sp,
-                                                    color = colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                            contentDescription = stringResource(R.string.settings_github_repo),
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-
-                                Text(
-                                    text = stringResource(R.string.settings_about_disclaimer),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    lineHeight = 18.sp,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("settings_disclaimer_text")
+                    )
                 }
 
-                // 6. Centered App Logo + Credit Footer
-                item(key = "setting_brand_footer") {
-                    SettingsBrandFooter()
+                // Centered App Logo + Credit Footer (Built with ❤️ in India / Fully Open Source / Made by @nobrocoding / v1.0-stable)
+                item(key = "section_brand_footer") {
+                    SettingsBrandFooter(
+                        onOpenGitHub = { openExternalUrl(context, RETCAM_GITHUB_URL) }
+                    )
                 }
             }
         }
@@ -395,13 +275,630 @@ fun CameraSettingsDialog(
 }
 
 @Composable
-private fun SettingsBrandFooter() {
-    val colorScheme = MaterialTheme.colorScheme
+private fun SettingsRainbowStripe() {
+    val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val totalHeight = maxOf(statusTopDp, 16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .testTag("settings_rainbow_stripe")
+    ) {
+        listOf(
+            SettingsStripeRed,
+            SettingsStripeOrange,
+            SettingsStripeYellow,
+            SettingsStripeTeal
+        ).forEach { stripeColor ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(stripeColor)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeaderBar(onBack: () -> Unit) {
+    val palette = LocalRetCamPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.settingsHeader)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("settings_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.back_button_desc),
+                    tint = palette.settingsInk,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_settings_wordmark),
+                    contentDescription = stringResource(R.string.settings_title),
+                    contentScale = ContentScale.Fit,
+                    colorFilter = ColorFilter.tint(palette.settingsInk),
+                    modifier = Modifier
+                        .widthIn(max = 190.dp)
+                        .height(23.dp)
+                        .testTag("settings_header_wordmark")
+                )
+            }
+
+            // Equal-width right spacer keeps SETTINGS centered
+            Spacer(modifier = Modifier.size(48.dp))
+        }
+        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    val palette = LocalRetCamPalette.current
+    Text(
+        text = title,
+        fontFamily = JetBrainsMonoFontFamily,
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 1.1.sp,
+        lineHeight = 18.sp,
+        color = palette.settingsMutedInk,
+        modifier = Modifier.padding(start = 2.dp)
+    )
+}
+
+@Composable
+private fun SettingsElevatedCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = palette.settingsCard,
+        shadowElevation = if (palette.isDark) 2.dp else 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.settingsBorder, shape)
+            .clip(shape)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSegmentedCard(
+    selectedMode: ThemeMode,
+    onSelectMode: (ThemeMode) -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+
+    SettingsElevatedCard(modifier = Modifier.testTag("theme_mode_selector_card")) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(palette.settingsWell)
+                    .border(1.dp, palette.settingsBorder, CircleShape)
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppearanceSegmentPill(
+                    label = stringResource(R.string.theme_mode_system),
+                    selected = selectedMode == ThemeMode.SYSTEM,
+                    onClick = { onSelectMode(ThemeMode.SYSTEM) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_option_system")
+                )
+                AppearanceSegmentPill(
+                    label = stringResource(R.string.theme_mode_dark),
+                    selected = selectedMode == ThemeMode.DARK,
+                    onClick = { onSelectMode(ThemeMode.DARK) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_option_dark")
+                )
+                AppearanceSegmentPill(
+                    label = stringResource(R.string.theme_mode_light),
+                    selected = selectedMode == ThemeMode.LIGHT,
+                    onClick = { onSelectMode(ThemeMode.LIGHT) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_option_light")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSegmentPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) palette.settingsAccent else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "theme_pill_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) PureWhite else palette.settingsInk,
+        animationSpec = tween(durationMillis = 180),
+        label = "theme_pill_text"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .then(
+                if (selected) {
+                    Modifier.shadow(
+                        elevation = 3.dp,
+                        shape = CircleShape,
+                        ambientColor = palette.settingsAccent.copy(alpha = 0.4f),
+                        spotColor = palette.settingsAccent.copy(alpha = 0.4f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(CircleShape)
+            .background(bgColor)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            lineHeight = 18.sp,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String
+) {
+    val palette = LocalRetCamPalette.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(switchTestTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = title,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 20.sp,
+            color = palette.settingsInk,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        TactilePillSwitch(checked = checked)
+    }
+}
+
+@Composable
+private fun TactilePillSwitch(checked: Boolean) {
+    val palette = LocalRetCamPalette.current
+    val trackWidth = 52.dp
+    val trackHeight = 30.dp
+
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) palette.settingsAccent else palette.settingsSwitchOffTrack,
+        animationSpec = tween(durationMillis = 180),
+        label = "switch_track_color"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) palette.settingsAccent else palette.settingsSwitchOffBorder,
+        animationSpec = tween(durationMillis = 180),
+        label = "switch_border_color"
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked) 22.dp else 18.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "switch_thumb_size"
+    )
+    val thumbOffsetX by animateDpAsState(
+        targetValue = if (checked) 25.dp else 5.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "switch_thumb_offset"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) PureWhite else palette.settingsSwitchOffThumb,
+        animationSpec = tween(durationMillis = 180),
+        label = "switch_thumb_color"
+    )
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier
+            .size(width = trackWidth, height = trackHeight)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(
+                width = if (checked) 1.dp else 1.8.dp,
+                color = borderColor,
+                shape = CircleShape
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .size(thumbSize)
+                .then(
+                    if (checked) {
+                        Modifier.shadow(elevation = 2.dp, shape = CircleShape)
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(CircleShape)
+                .background(thumbColor)
+        )
+    }
+}
+
+@Composable
+private fun FilmScrollerSettingsCard(
+    expanded: Boolean,
+    allFilmPacks: List<FilmPack>,
+    hiddenFilmPackIds: Set<String>,
+    visibleCount: Int,
+    onToggleExpand: () -> Unit,
+    onToggleFilmPackVisibility: (String, Boolean) -> Unit,
+    onShowAllFilmPacks: () -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "film_scroller_chevron"
+    )
+
+    SettingsElevatedCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .testTag("settings_film_scroller_toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Theaters,
+                contentDescription = null,
+                tint = palette.settingsMutedInk,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = stringResource(R.string.settings_customize_scroller),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 20.sp,
+                color = palette.settingsInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = stringResource(
+                    if (expanded) R.string.settings_film_scroller_collapse_desc
+                    else R.string.settings_film_scroller_expand_desc
+                ),
+                tint = palette.settingsMutedInk,
+                modifier = Modifier
+                    .size(22.dp)
+                    .rotate(chevronRotation)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            ) + fadeOut(tween(130))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            ) {
+                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (visibleCount <= 1) {
+                            stringResource(R.string.settings_min_one_film)
+                        } else {
+                            stringResource(
+                                R.string.settings_film_scroller_collapsed_hint,
+                                visibleCount,
+                                allFilmPacks.size
+                            )
+                        },
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = palette.settingsMutedInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (visibleCount < allFilmPacks.size) {
+                        TextButton(
+                            onClick = onShowAllFilmPacks,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.testTag("settings_show_all_films_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_show_all_films),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.settingsAccent
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    allFilmPacks.forEach { pack ->
+                        val isVisible = pack.id !in hiddenFilmPackIds
+                        val canToggleOff = visibleCount > 1 || !isVisible
+                        val itemShape = RoundedCornerShape(10.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(
+                                    if (isVisible) palette.settingsWell
+                                    else palette.settingsWell.copy(alpha = 0.45f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isVisible) palette.settingsBorder
+                                    else palette.settingsBorder.copy(alpha = 0.5f),
+                                    shape = itemShape
+                                )
+                                .clickable(enabled = canToggleOff) {
+                                    onToggleFilmPackVisibility(pack.id, !isVisible)
+                                }
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                .testTag("film_scroller_item_${pack.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = pack.name,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 18.sp,
+                                    color = if (isVisible) palette.settingsInk else palette.settingsMutedInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = pack.category.uppercase(Locale.US),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    letterSpacing = 0.5.sp,
+                                    color = palette.settingsMutedInk.copy(
+                                        alpha = if (isVisible) 0.9f else 0.55f
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Checkbox(
+                                checked = isVisible,
+                                enabled = canToggleOff,
+                                onCheckedChange = { checked ->
+                                    if (checked || canToggleOff) {
+                                        onToggleFilmPackVisibility(pack.id, checked)
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = palette.settingsAccent,
+                                    uncheckedColor = palette.settingsMutedInk,
+                                    checkmarkColor = PureWhite,
+                                    disabledCheckedColor = palette.settingsAccent.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.testTag("film_scroller_checkbox_${pack.id}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AboutSettingsCard(
+    onOpenUrl: (String) -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+
+    SettingsElevatedCard(modifier = Modifier.testTag("settings_about_card")) {
+        AboutNavigationRow(
+            icon = Icons.Rounded.Code,
+            title = stringResource(R.string.settings_github_repo),
+            onClick = { onOpenUrl(RETCAM_GITHUB_URL) },
+            testTag = "settings_github_repo_link"
+        )
+        HorizontalDivider(
+            color = palette.settingsDivider,
+            thickness = 1.dp,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        AboutNavigationRow(
+            icon = Icons.Rounded.Download,
+            title = stringResource(R.string.settings_download_release),
+            onClick = { onOpenUrl(RETCAM_RELEASES_URL) },
+            testTag = "settings_releases_link"
+        )
+        HorizontalDivider(
+            color = palette.settingsDivider,
+            thickness = 1.dp,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        AboutNavigationRow(
+            icon = Icons.Outlined.BugReport,
+            title = stringResource(R.string.settings_report_issues),
+            onClick = { onOpenUrl(RETCAM_ISSUES_URL) },
+            testTag = "settings_issues_link"
+        )
+        HorizontalDivider(
+            color = palette.settingsDivider,
+            thickness = 1.dp,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+
+        // Licensed under MIT & Apache 2.0 + two clickable license chips
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp)
+        ) {
+            AboutNavigationRow(
+                icon = Icons.Outlined.Description,
+                title = stringResource(R.string.settings_licensed_under),
+                onClick = { onOpenUrl(RETCAM_MIT_LICENSE_URL) },
+                testTag = "settings_license_row"
+            )
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 50.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LicensePillChip(
+                    label = stringResource(R.string.settings_license_mit),
+                    onClick = { onOpenUrl(RETCAM_MIT_LICENSE_URL) },
+                    testTag = "settings_mit_license_link"
+                )
+                LicensePillChip(
+                    label = stringResource(R.string.settings_license_apache),
+                    onClick = { onOpenUrl(RETCAM_APACHE_LICENSE_URL) },
+                    testTag = "settings_apache_license_link"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsBrandFooter(
+    onOpenGitHub: () -> Unit
+) {
+    val palette = LocalRetCamPalette.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp, bottom = 8.dp)
+            .padding(top = 20.dp, bottom = 10.dp)
             .testTag("settings_brand_footer"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -416,7 +913,7 @@ private fun SettingsBrandFooter() {
                     .clip(RoundedCornerShape(6.dp))
                     .border(
                         width = 0.75.dp,
-                        color = colorScheme.outline.copy(alpha = 0.7f),
+                        color = palette.settingsBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
             ) {
@@ -437,14 +934,14 @@ private fun SettingsBrandFooter() {
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 20.sp,
-                    color = colorScheme.onBackground,
+                    color = palette.settingsInk,
                     maxLines = 1,
                     softWrap = false
                 )
                 Icon(
                     imageVector = Icons.Rounded.Favorite,
                     contentDescription = null,
-                    tint = Color(0xFFF43F5E),
+                    tint = ShutterRed,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
@@ -452,7 +949,7 @@ private fun SettingsBrandFooter() {
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 20.sp,
-                    color = colorScheme.onBackground,
+                    color = palette.settingsInk,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -466,7 +963,7 @@ private fun SettingsBrandFooter() {
             style = MaterialTheme.typography.bodySmall,
             fontSize = 12.5.sp,
             lineHeight = 17.sp,
-            color = colorScheme.onSurfaceVariant,
+            color = palette.settingsMutedInk,
             textAlign = TextAlign.Center
         )
 
@@ -477,9 +974,13 @@ private fun SettingsBrandFooter() {
             style = MaterialTheme.typography.bodySmall,
             fontSize = 12.5.sp,
             lineHeight = 17.sp,
-            color = colorScheme.onSurfaceVariant,
+            color = palette.settingsMutedInk,
             textAlign = TextAlign.Center,
-            modifier = Modifier.testTag("settings_made_by_tag")
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpenGitHub)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .testTag("settings_made_by_tag")
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -487,9 +988,10 @@ private fun SettingsBrandFooter() {
         // Clean monospace version badge pill
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = colorScheme.surface,
+            color = palette.settingsCard,
+            shadowElevation = if (palette.isDark) 1.dp else 2.dp,
             modifier = Modifier
-                .border(1.dp, colorScheme.outline, RoundedCornerShape(10.dp))
+                .border(1.dp, palette.settingsBorder, RoundedCornerShape(10.dp))
                 .testTag("settings_version_badge")
         ) {
             Text(
@@ -499,7 +1001,7 @@ private fun SettingsBrandFooter() {
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.4.sp,
-                color = colorScheme.onSurface.copy(alpha = 0.88f),
+                color = palette.settingsInk.copy(alpha = 0.88f),
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
@@ -509,504 +1011,84 @@ private fun SettingsBrandFooter() {
 }
 
 @Composable
-private fun ThemeModeSelectorCard(
-    selectedMode: ThemeMode,
-    onSelectMode: (ThemeMode) -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val palette = LocalRetCamPalette.current
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
-            .testTag("theme_mode_selector_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Palette,
-                        contentDescription = null,
-                        tint = palette.accentAmber,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_theme_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 19.sp,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_theme_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        lineHeight = 17.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // 3-option segmented selector: System | Dark | Light
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(colorScheme.surfaceVariant)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ThemeOptionSegment(
-                    label = stringResource(R.string.theme_mode_system),
-                    icon = Icons.Rounded.BrightnessAuto,
-                    selected = selectedMode == ThemeMode.SYSTEM,
-                    onClick = { onSelectMode(ThemeMode.SYSTEM) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_system")
-                )
-                ThemeOptionSegment(
-                    label = stringResource(R.string.theme_mode_dark),
-                    icon = Icons.Rounded.DarkMode,
-                    selected = selectedMode == ThemeMode.DARK,
-                    onClick = { onSelectMode(ThemeMode.DARK) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_dark")
-                )
-                ThemeOptionSegment(
-                    label = stringResource(R.string.theme_mode_light),
-                    icon = Icons.Rounded.LightMode,
-                    selected = selectedMode == ThemeMode.LIGHT,
-                    onClick = { onSelectMode(ThemeMode.LIGHT) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_light")
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThemeOptionSegment(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val palette = LocalRetCamPalette.current
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) colorScheme.surface else Color.Transparent)
-            .then(
-                if (selected) {
-                    Modifier.border(1.dp, colorScheme.outline, RoundedCornerShape(8.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 9.dp, horizontal = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) palette.accentAmber else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                lineHeight = 14.sp,
-                color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsToggleCard(
+private fun AboutNavigationRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    switchTestTag: String
+    onClick: () -> Unit,
+    testTag: String
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surface,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (checked) palette.accentAmber else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 19.sp,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    lineHeight = 17.sp,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colorScheme.onSecondary,
-                    checkedTrackColor = palette.accentAmber,
-                    uncheckedThumbColor = colorScheme.onSurfaceVariant,
-                    uncheckedTrackColor = colorScheme.surfaceVariant,
-                    uncheckedBorderColor = colorScheme.outline
-                ),
-                modifier = Modifier.testTag(switchTestTag)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.settingsMutedInk,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 19.sp,
+            color = palette.settingsInk,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = title,
+            tint = palette.settingsMutedInk,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
 @Composable
-private fun CollapsibleFilmScrollerCard(
-    expanded: Boolean,
-    allFilmPacks: List<FilmPack>,
-    hiddenFilmPackIds: Set<String>,
-    visibleCount: Int,
-    onToggleExpand: () -> Unit,
-    onToggleFilmPackVisibility: (String, Boolean) -> Unit,
-    onShowAllFilmPacks: () -> Unit
+private fun LicensePillChip(
+    label: String,
+    onClick: () -> Unit,
+    testTag: String
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "film_scroller_chevron_rotation"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colorScheme.surface,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
+            .clip(CircleShape)
+            .background(palette.settingsChipBg)
+            .border(1.dp, palette.settingsBorder, CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag(testTag)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Tappable header row that expands/collapses the film checklist
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("settings_film_scroller_toggle"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ViewCarousel,
-                        contentDescription = null,
-                        tint = palette.accentAmber,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 16.sp,
+            color = palette.settingsMutedInk,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_customize_scroller),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 19.sp,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (expanded) {
-                            if (visibleCount <= 1) {
-                                stringResource(R.string.settings_min_one_film)
-                            } else {
-                                stringResource(R.string.settings_customize_scroller_subtitle)
-                            }
-                        } else {
-                            stringResource(
-                                R.string.settings_film_scroller_collapsed_hint,
-                                visibleCount,
-                                allFilmPacks.size
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        lineHeight = 17.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Compact count pill + animated expand chevron
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colorScheme.surfaceVariant)
-                            .border(1.dp, colorScheme.outline, CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "$visibleCount/${allFilmPacks.size}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.accentAmber,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = stringResource(
-                            if (expanded) R.string.settings_film_scroller_collapse_desc
-                            else R.string.settings_film_scroller_expand_desc
-                        ),
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .rotate(chevronRotation)
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(tween(durationMillis = 180)),
-                exit = shrinkVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) + fadeOut(tween(durationMillis = 130))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                ) {
-                    HorizontalDivider(
-                        color = colorScheme.outlineVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-
-                    if (visibleCount < allFilmPacks.size) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(
-                                onClick = onShowAllFilmPacks,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.testTag("settings_show_all_films_button")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_show_all_films),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.accentAmber
-                                )
-                            }
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp)
-                            .padding(top = if (visibleCount < allFilmPacks.size) 2.dp else 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        allFilmPacks.forEach { pack ->
-                            val isVisible = pack.id !in hiddenFilmPackIds
-                            val canToggleOff = visibleCount > 1 || !isVisible
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isVisible) colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                else colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isVisible) colorScheme.outline.copy(alpha = 0.85f)
-                                        else colorScheme.outline.copy(alpha = 0.35f),
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = canToggleOff) {
-                                        onToggleFilmPackVisibility(pack.id, !isVisible)
-                                    }
-                                    .testTag("film_scroller_item_${pack.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = pack.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            lineHeight = 18.sp,
-                                            color = if (isVisible) colorScheme.onSurface
-                                            else colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = pack.category.uppercase(Locale.US),
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 9.5.sp,
-                                            lineHeight = 12.sp,
-                                            letterSpacing = 0.5.sp,
-                                            color = colorScheme.onSurfaceVariant.copy(
-                                                alpha = if (isVisible) 0.9f else 0.55f
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Checkbox(
-                                        checked = isVisible,
-                                        enabled = canToggleOff,
-                                        onCheckedChange = { checked ->
-                                            if (checked || canToggleOff) {
-                                                onToggleFilmPackVisibility(pack.id, checked)
-                                            }
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = palette.accentAmber,
-                                            uncheckedColor = colorScheme.onSurfaceVariant,
-                                            checkmarkColor = colorScheme.onSecondary,
-                                            disabledCheckedColor = palette.accentAmber.copy(alpha = 0.45f)
-                                        ),
-                                        modifier = Modifier.testTag("film_scroller_checkbox_${pack.id}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }

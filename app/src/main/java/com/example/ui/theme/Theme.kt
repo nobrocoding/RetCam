@@ -34,7 +34,20 @@ data class RetCamPalette(
     val headerText: Color,
     val headerMuted: Color,
     val headerGrip: Color,
-    val accentAmber: Color
+    val accentAmber: Color,
+    val settingsBackground: Color,
+    val settingsHeader: Color,
+    val settingsCard: Color,
+    val settingsWell: Color,
+    val settingsChipBg: Color,
+    val settingsBorder: Color,
+    val settingsDivider: Color,
+    val settingsInk: Color,
+    val settingsMutedInk: Color,
+    val settingsAccent: Color,
+    val settingsSwitchOffTrack: Color,
+    val settingsSwitchOffBorder: Color,
+    val settingsSwitchOffThumb: Color
 )
 
 private val DarkRetCamPalette = RetCamPalette(
@@ -60,7 +73,20 @@ private val DarkRetCamPalette = RetCamPalette(
     headerText = Color(0xFFF2F1ED),
     headerMuted = Color(0xFF9699A2),
     headerGrip = PolaroidPaper.copy(alpha = 0.22f),
-    accentAmber = LedAmber
+    accentAmber = LedAmber,
+    settingsBackground = SettingsBgDark,
+    settingsHeader = SettingsHeaderDark,
+    settingsCard = SettingsCardDark,
+    settingsWell = SettingsWellDark,
+    settingsChipBg = SettingsChipBgDark,
+    settingsBorder = SettingsBorderDark,
+    settingsDivider = SettingsDividerDark,
+    settingsInk = SettingsInkDark,
+    settingsMutedInk = SettingsMutedInkDark,
+    settingsAccent = SettingsAccentOrangeDark,
+    settingsSwitchOffTrack = SettingsSwitchOffTrackDark,
+    settingsSwitchOffBorder = SettingsSwitchOffBorderDark,
+    settingsSwitchOffThumb = SettingsSwitchOffThumbDark
 )
 
 private val LightRetCamPalette = RetCamPalette(
@@ -86,7 +112,20 @@ private val LightRetCamPalette = RetCamPalette(
     headerText = HandwritingInk,
     headerMuted = Color(0xFF726C61),
     headerGrip = HandwritingInk.copy(alpha = 0.16f),
-    accentAmber = Color(0xFFC97B00)
+    accentAmber = Color(0xFFC97B00),
+    settingsBackground = SettingsBgLight,
+    settingsHeader = SettingsHeaderLight,
+    settingsCard = SettingsCardLight,
+    settingsWell = SettingsWellLight,
+    settingsChipBg = SettingsChipBgLight,
+    settingsBorder = SettingsBorderLight,
+    settingsDivider = SettingsDividerLight,
+    settingsInk = SettingsInkLight,
+    settingsMutedInk = SettingsMutedInkLight,
+    settingsAccent = SettingsAccentOrange,
+    settingsSwitchOffTrack = SettingsSwitchOffTrackLight,
+    settingsSwitchOffBorder = SettingsSwitchOffBorderLight,
+    settingsSwitchOffThumb = SettingsSwitchOffThumbLight
 )
 
 val LocalRetCamPalette = staticCompositionLocalOf { DarkRetCamPalette }

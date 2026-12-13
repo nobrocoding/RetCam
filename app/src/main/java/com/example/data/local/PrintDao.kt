@@ -29,11 +29,20 @@ interface PrintDao {
     @Query("UPDATE prints SET isDeveloped = :developed WHERE id = :id")
     suspend fun updateDeveloped(id: Long, developed: Boolean)
 
+    @Query("UPDATE prints SET isExported = 1 WHERE id = :id")
+    suspend fun markExported(id: Long)
+
     @Query("UPDATE prints SET deletedAt = :deletedAt WHERE id = :id")
     suspend fun moveToRecycleBin(id: Long, deletedAt: Long)
 
+    @Query("UPDATE prints SET deletedAt = :deletedAt WHERE id IN (:ids)")
+    suspend fun movePrintsToRecycleBin(ids: List<Long>, deletedAt: Long)
+
     @Query("UPDATE prints SET deletedAt = NULL WHERE id = :id")
     suspend fun restoreFromRecycleBin(id: Long)
+
+    @Query("UPDATE prints SET deletedAt = NULL WHERE id IN (:ids)")
+    suspend fun restorePrintsFromRecycleBin(ids: List<Long>)
 
     @Query("SELECT * FROM prints WHERE deletedAt IS NOT NULL AND deletedAt <= :cutoffMillis")
     suspend fun getExpiredDeletedPrints(cutoffMillis: Long): List<PrintEntity>
@@ -43,4 +52,7 @@ interface PrintDao {
 
     @Query("DELETE FROM prints WHERE id = :id")
     suspend fun deletePrintById(id: Long)
+
+    @Query("DELETE FROM prints WHERE id IN (:ids)")
+    suspend fun deletePrintsByIds(ids: List<Long>)
 }

@@ -132,4 +132,24 @@
     <string name="camera_auto_iso_shutter">AUTO ISO / SHUTTER</string>
     <string name="camera_color_label">COLOR</string>
     <string name="camera_bw_label">B&amp;W</string>
+    <string name="settings_recycle_bin_dynamic">%1$d-Day Recycle Bin</string>
+    <string name="settings_recycle_bin_retention_label">Keep deleted prints for</string>
+    <string name="settings_retention_10_days">10 Days</string>
+    <string name="settings_retention_30_days">30 Days</string>
+    <string name="settings_retention_90_days">90 Days</string>
+    <string name="recycle_bin_banner_dynamic">Deleted prints are automatically removed after %1$d days.</string>
+    <string name="delete_confirm_message_dynamic">This print will be moved to the Recycle Bin and permanently removed after %1$d days.</string>
+    <string name="gallery_action_select">Select</string>
+    <string name="gallery_select_all">Select All</string>
+    <string name="gallery_deselect_all">Deselect All</string>
+    <string name="gallery_exit_select_desc">Exit selection mode</string>
+    <string name="gallery_selected_count">%1$d SELECTED</string>
+    <string name="gallery_batch_move_to_bin">Move to Recycle Bin (%1$d)</string>
+    <string name="gallery_batch_restore">Restore (%1$d)</string>
+    <string name="gallery_batch_delete_permanently">Delete Permanently (%1$d)</string>
+    <string name="batch_permanent_delete_title">Delete %1$d prints permanently?</string>
+    <string name="batch_permanent_delete_message">These %1$d prints will be erased from RetCam and cannot be recovered.</string>
+    <string name="duplicate_save_title">Already Saved</string>
+    <string name="duplicate_save_message">You have already saved this to your gallery. Would you like to save it again?</string>
+    <string name="action_save_again">Save Again</string>
 </resources>

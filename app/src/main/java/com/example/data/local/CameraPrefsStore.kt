@@ -28,6 +28,7 @@ data class CameraPrefs(
     val soundMuted: Boolean = false,
     val actionPopupsEnabled: Boolean = true,
     val recycleBinEnabled: Boolean = true,
+    val recycleBinRetentionDays: Int = DEFAULT_RECYCLE_BIN_RETENTION_DAYS,
     val hiddenFilmPackIds: Set<String> = emptySet(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val proModeEnabled: Boolean = false,
@@ -37,6 +38,8 @@ data class CameraPrefs(
 ) {
     companion object {
         const val MAX_SHOTS_PER_PACK = FilmPack.STANDARD_SHOTS_PER_PACK
+        const val DEFAULT_RECYCLE_BIN_RETENTION_DAYS = 10
+        val VALID_RETENTION_DAYS = listOf(10, 30, 90)
     }
 }
 
@@ -49,6 +52,7 @@ class CameraPrefsStore(private val context: Context) {
         val SOUND_MUTED = booleanPreferencesKey("sound_muted")
         val ACTION_POPUPS_ENABLED = booleanPreferencesKey("action_popups_enabled")
         val RECYCLE_BIN_ENABLED = booleanPreferencesKey("recycle_bin_enabled")
+        val RECYCLE_BIN_RETENTION_DAYS = intPreferencesKey("recycle_bin_retention_days")
         val HIDDEN_FILM_PACK_IDS = stringSetPreferencesKey("hidden_film_pack_ids")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PRO_MODE_ENABLED = booleanPreferencesKey("pro_mode_enabled")
@@ -60,6 +64,12 @@ class CameraPrefsStore(private val context: Context) {
     val prefsFlow: Flow<CameraPrefs> = context.cameraPrefsDataStore.data.map { prefs ->
         val packId = prefs[Keys.SELECTED_PACK_ID].orEmpty()
         val packMaxShots = FilmPack.shotCountForPackId(packId)
+        val rawRetention = prefs[Keys.RECYCLE_BIN_RETENTION_DAYS] ?: CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS
+        val safeRetention = if (rawRetention in CameraPrefs.VALID_RETENTION_DAYS) {
+            rawRetention
+        } else {
+            CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS
+        }
         CameraPrefs(
             remainingShots = (prefs[Keys.REMAINING_SHOTS] ?: packMaxShots)
                 .coerceIn(0, packMaxShots),
@@ -69,6 +79,7 @@ class CameraPrefsStore(private val context: Context) {
             soundMuted = prefs[Keys.SOUND_MUTED] ?: false,
             actionPopupsEnabled = prefs[Keys.ACTION_POPUPS_ENABLED] ?: true,
             recycleBinEnabled = prefs[Keys.RECYCLE_BIN_ENABLED] ?: true,
+            recycleBinRetentionDays = safeRetention,
             hiddenFilmPackIds = prefs[Keys.HIDDEN_FILM_PACK_IDS] ?: emptySet(),
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             proModeEnabled = prefs[Keys.PRO_MODE_ENABLED] ?: false,
@@ -148,6 +159,17 @@ class CameraPrefsStore(private val context: Context) {
     suspend fun setRecycleBinEnabled(enabled: Boolean) {
         context.cameraPrefsDataStore.edit { prefs ->
             prefs[Keys.RECYCLE_BIN_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRecycleBinRetentionDays(days: Int) {
+        val safeDays = if (days in CameraPrefs.VALID_RETENTION_DAYS) {
+            days
+        } else {
+            CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS
+        }
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.RECYCLE_BIN_RETENTION_DAYS] = safeDays
         }
     }
 

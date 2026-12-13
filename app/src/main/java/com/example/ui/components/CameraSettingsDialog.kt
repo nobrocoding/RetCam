@@ -123,12 +123,14 @@ fun CameraSettingsDialog(
     isSoundMuted: Boolean,
     actionPopupsEnabled: Boolean,
     recycleBinEnabled: Boolean,
+    recycleBinRetentionDays: Int,
     allFilmPacks: List<FilmPack>,
     hiddenFilmPackIds: Set<String>,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleMute: (Boolean) -> Unit,
     onToggleActionPopups: (Boolean) -> Unit,
     onToggleRecycleBin: (Boolean) -> Unit,
+    onSelectRecycleBinRetentionDays: (Int) -> Unit,
     onToggleFilmPackVisibility: (String, Boolean) -> Unit,
     onShowAllFilmPacks: () -> Unit,
     onDismiss: () -> Unit
@@ -209,11 +211,21 @@ fun CameraSettingsDialog(
                         )
                         HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
                         SettingsSwitchRow(
-                            title = stringResource(R.string.settings_recycle_bin),
+                            title = stringResource(R.string.settings_recycle_bin_dynamic, recycleBinRetentionDays),
                             checked = recycleBinEnabled,
                             onCheckedChange = onToggleRecycleBin,
                             switchTestTag = "recycle_bin_switch"
                         )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = recycleBinEnabled,
+                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                            exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                        ) {
+                            RecycleBinRetentionSelectorRow(
+                                selectedDays = recycleBinRetentionDays,
+                                onSelectDays = onSelectRecycleBinRetentionDays
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(22.dp))
                 }
@@ -491,6 +503,93 @@ private fun AppearanceSegmentPill(
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun RecycleBinRetentionSelectorRow(
+    selectedDays: Int,
+    onSelectDays: (Int) -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+    val options = listOf(
+        10 to stringResource(R.string.settings_retention_10_days),
+        30 to stringResource(R.string.settings_retention_30_days),
+        90 to stringResource(R.string.settings_retention_90_days)
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            .testTag("recycle_bin_retention_selector"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.settings_recycle_bin_retention_label),
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
+            color = palette.settingsMutedInk
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(palette.settingsWell)
+                .border(1.dp, palette.settingsBorder, CircleShape)
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEach { (days, label) ->
+                val isSelected = selectedDays == days
+                val bgColor by animateColorAsState(
+                    targetValue = if (isSelected) palette.settingsAccent else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "retention_pill_bg_$days"
+                )
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) PureWhite else palette.settingsInk,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "retention_pill_text_$days"
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .then(
+                            if (isSelected) {
+                                Modifier.shadow(
+                                    elevation = 2.dp,
+                                    shape = CircleShape,
+                                    ambientColor = palette.settingsAccent.copy(alpha = 0.4f),
+                                    spotColor = palette.settingsAccent.copy(alpha = 0.4f)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clip(CircleShape)
+                        .background(bgColor)
+                        .clickable(role = Role.RadioButton) { onSelectDays(days) }
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                        .testTag("recycle_retention_$days")
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        lineHeight = 16.sp,
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 

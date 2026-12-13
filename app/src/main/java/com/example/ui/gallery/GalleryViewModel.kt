@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -23,6 +24,7 @@ data class GalleryUiState(
     val deletedPrints: List<PrintEntity> = emptyList(),
     val isViewingRecycleBin: Boolean = false,
     val recycleBinEnabled: Boolean = true,
+    val recycleBinRetentionDays: Int = CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS,
     val actionPopupsEnabled: Boolean = true,
     val availablePackFilters: List<String> = emptyList(),
     val selectedPackFilter: String? = null,
@@ -40,7 +42,8 @@ class GalleryViewModel(
 
     init {
         viewModelScope.launch {
-            printRepository.purgeExpiredRecycleBin()
+            val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
+            printRepository.purgeExpiredRecycleBin(retentionDays)
         }
     }
 
@@ -83,6 +86,7 @@ class GalleryViewModel(
             deletedPrints = inputs.deletedPrints,
             isViewingRecycleBin = effectiveInBin,
             recycleBinEnabled = prefs.recycleBinEnabled,
+            recycleBinRetentionDays = prefs.recycleBinRetentionDays,
             actionPopupsEnabled = prefs.actionPopupsEnabled,
             availablePackFilters = packNames,
             selectedPackFilter = effectiveFilter,
@@ -103,7 +107,8 @@ class GalleryViewModel(
         viewingRecycleBin.value = showBin
         if (showBin) {
             viewModelScope.launch {
-                printRepository.purgeExpiredRecycleBin()
+                val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
+                printRepository.purgeExpiredRecycleBin(retentionDays)
             }
         }
     }
@@ -130,12 +135,21 @@ class GalleryViewModel(
         }
     }
 
+    fun markPrintExported(printId: Long) {
+        if (printId <= 0L) return
+        viewModelScope.launch {
+            printRepository.markExported(printId)
+        }
+    }
+
     fun deletePrint(print: PrintEntity, onDeleted: () -> Unit = {}) {
-        val useRecycleBin = uiState.value.recycleBinEnabled
+        val state = uiState.value
+        val useRecycleBin = state.recycleBinEnabled
+        val retentionDays = state.recycleBinRetentionDays
         viewModelScope.launch {
             if (useRecycleBin) {
                 printRepository.moveToRecycleBin(print)
-                showMessage("Moved to Recycle Bin (10 days)")
+                showMessage("Moved to Recycle Bin ($retentionDays days)")
             } else {
                 printRepository.deletePermanently(print)
                 showMessage("Photo deleted")
@@ -144,10 +158,40 @@ class GalleryViewModel(
         }
     }
 
+    fun deletePrintsBatch(prints: List<PrintEntity>, onCompleted: () -> Unit = {}) {
+        if (prints.isEmpty()) return
+        val state = uiState.value
+        val useRecycleBin = state.recycleBinEnabled
+        val retentionDays = state.recycleBinRetentionDays
+        val count = prints.size
+        val noun = if (count == 1) "print" else "prints"
+        viewModelScope.launch {
+            if (useRecycleBin) {
+                printRepository.movePrintsToRecycleBin(prints)
+                showMessage("Moved $count $noun to Recycle Bin ($retentionDays days)")
+            } else {
+                printRepository.deletePrintsPermanently(prints)
+                showMessage("Permanently deleted $count $noun")
+            }
+            onCompleted()
+        }
+    }
+
     fun restorePrint(print: PrintEntity) {
         viewModelScope.launch {
             printRepository.restoreFromRecycleBin(print)
-            showMessage("Restored print to Darkroom")
+            showMessage("Restored print to Gallery")
+        }
+    }
+
+    fun restorePrintsBatch(prints: List<PrintEntity>, onCompleted: () -> Unit = {}) {
+        if (prints.isEmpty()) return
+        val count = prints.size
+        val noun = if (count == 1) "print" else "prints"
+        viewModelScope.launch {
+            printRepository.restorePrintsFromRecycleBin(prints)
+            showMessage("Restored $count $noun to Gallery")
+            onCompleted()
         }
     }
 
@@ -155,6 +199,17 @@ class GalleryViewModel(
         viewModelScope.launch {
             printRepository.deletePermanently(print)
             showMessage("Print permanently deleted")
+        }
+    }
+
+    fun deletePrintsPermanentlyBatch(prints: List<PrintEntity>, onCompleted: () -> Unit = {}) {
+        if (prints.isEmpty()) return
+        val count = prints.size
+        val noun = if (count == 1) "print" else "prints"
+        viewModelScope.launch {
+            printRepository.deletePrintsPermanently(prints)
+            showMessage("Permanently deleted $count $noun")
+            onCompleted()
         }
     }
 

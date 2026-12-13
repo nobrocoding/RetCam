@@ -125,7 +125,25 @@ fun PrintDetailScreen(
     }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var printPendingDuplicateSave by remember { mutableStateOf<PrintEntity?>(null) }
     var actionPopup by remember { mutableStateOf<ActionPopupState?>(null) }
+
+    fun exportPrintToGallery(target: PrintEntity) {
+        coroutineScope.launch {
+            val savedUri = PrintMediaExporter.saveCompositeToGallery(context, target)
+            if (savedUri != null) {
+                viewModel.markPrintExported(target.id)
+                if (galleryState.actionPopupsEnabled) {
+                    actionPopup = ActionPopupState.OpenInGallery(mediaUri = savedUri)
+                }
+            } else {
+                actionPopup = ActionPopupState.Message(
+                    text = "Unable to export print",
+                    isError = true
+                )
+            }
+        }
+    }
 
     // Zoom coordination: disable HorizontalPager swiping while active page is zoomed > 1x
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
@@ -337,16 +355,10 @@ fun PrintDetailScreen(
                             onSave = {
                                 val target = activePrint ?: return@PrintActionButtonsRow
                                 coroutineScope.launch {
-                                    val savedUri = PrintMediaExporter.saveCompositeToGallery(context, target)
-                                    if (savedUri != null) {
-                                        if (galleryState.actionPopupsEnabled) {
-                                            actionPopup = ActionPopupState.OpenInGallery(mediaUri = savedUri)
-                                        }
+                                    if (PrintMediaExporter.isAlreadySavedToGallery(context, target)) {
+                                        printPendingDuplicateSave = target
                                     } else {
-                                        actionPopup = ActionPopupState.Message(
-                                            text = "Unable to export print",
-                                            isError = true
-                                        )
+                                        exportPrintToGallery(target)
                                     }
                                 }
                             }
@@ -370,6 +382,7 @@ fun PrintDetailScreen(
         val targetPrint = activePrint
         val isLastPrint = prints.size <= 1
         val useRecycleBin = galleryState.recycleBinEnabled
+        val retentionDays = galleryState.recycleBinRetentionDays
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = palette.settingsCard,
@@ -385,10 +398,11 @@ fun PrintDetailScreen(
             },
             text = {
                 Text(
-                    text = stringResource(
-                        if (useRecycleBin) R.string.delete_confirm_message
-                        else R.string.permanent_delete_confirm_message
-                    )
+                    text = if (useRecycleBin) {
+                        stringResource(R.string.delete_confirm_message_dynamic, retentionDays)
+                    } else {
+                        stringResource(R.string.permanent_delete_confirm_message)
+                    }
                 )
             },
             confirmButton = {
@@ -402,7 +416,7 @@ fun PrintDetailScreen(
                                     onBack()
                                 } else if (galleryState.actionPopupsEnabled) {
                                     actionPopup = ActionPopupState.Message(
-                                        if (useRecycleBin) "Moved to Recycle Bin (10 days)"
+                                        if (useRecycleBin) "Moved to Recycle Bin ($retentionDays days)"
                                         else "Photo deleted"
                                     )
                                 }
@@ -422,6 +436,46 @@ fun PrintDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(
+                        text = stringResource(R.string.cancel),
+                        color = palette.settingsMutedInk
+                    )
+                }
+            }
+        )
+    }
+
+    printPendingDuplicateSave?.let { pendingPrint ->
+        AlertDialog(
+            onDismissRequest = { printPendingDuplicateSave = null },
+            containerColor = palette.settingsCard,
+            titleContentColor = palette.settingsInk,
+            textContentColor = palette.settingsMutedInk,
+            title = {
+                Text(text = stringResource(R.string.duplicate_save_title))
+            },
+            text = {
+                Text(text = stringResource(R.string.duplicate_save_message))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        printPendingDuplicateSave = null
+                        exportPrintToGallery(pendingPrint)
+                    },
+                    modifier = Modifier.testTag("duplicate_save_confirm_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_save_again),
+                        color = palette.settingsAccent
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { printPendingDuplicateSave = null },
+                    modifier = Modifier.testTag("duplicate_save_cancel_button")
+                ) {
                     Text(
                         text = stringResource(R.string.cancel),
                         color = palette.settingsMutedInk

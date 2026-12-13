@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,6 +106,7 @@ data class CameraUiState(
     val isSoundMuted: Boolean = false,
     val actionPopupsEnabled: Boolean = true,
     val recycleBinEnabled: Boolean = true,
+    val recycleBinRetentionDays: Int = CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showSettingsDialog: Boolean = false,
     val showFilmPackSheet: Boolean = false,
@@ -149,8 +151,9 @@ class CameraViewModel(
 
     init {
         viewModelScope.launch {
-            // Auto-purge Recycle Bin items older than 10 days on startup
-            printRepository.purgeExpiredRecycleBin()
+            // Auto-purge Recycle Bin items older than the user's configured retention period on startup
+            val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
+            printRepository.purgeExpiredRecycleBin(retentionDays)
         }
 
         viewModelScope.launch {
@@ -209,6 +212,7 @@ class CameraViewModel(
                         isSoundMuted = prefs.soundMuted,
                         actionPopupsEnabled = prefs.actionPopupsEnabled,
                         recycleBinEnabled = prefs.recycleBinEnabled,
+                        recycleBinRetentionDays = prefs.recycleBinRetentionDays,
                         themeMode = prefs.themeMode,
                         proModeEnabled = prefs.proModeEnabled,
                         hasPresetC1 = !prefs.proPresetC1Json.isNullOrBlank(),
@@ -553,6 +557,19 @@ class CameraViewModel(
         _uiState.update { it.copy(recycleBinEnabled = enabled) }
         viewModelScope.launch {
             cameraPrefsStore.setRecycleBinEnabled(enabled)
+        }
+    }
+
+    fun setRecycleBinRetentionDays(days: Int) {
+        val safeDays = if (days in CameraPrefs.VALID_RETENTION_DAYS) {
+            days
+        } else {
+            CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS
+        }
+        _uiState.update { it.copy(recycleBinRetentionDays = safeDays) }
+        viewModelScope.launch {
+            cameraPrefsStore.setRecycleBinRetentionDays(safeDays)
+            printRepository.purgeExpiredRecycleBin(safeDays)
         }
     }
 
@@ -1544,10 +1561,30 @@ class CameraViewModel(
         }
     }
 
+    fun markPrintExported(printId: Long) {
+        if (printId <= 0L) return
+        _uiState.update { state ->
+            val current = state.ejectedPrint
+            if (current != null && current.print.id == printId) {
+                state.copy(
+                    ejectedPrint = current.copy(
+                        print = current.print.copy(isExported = true)
+                    )
+                )
+            } else {
+                state
+            }
+        }
+        viewModelScope.launch {
+            printRepository.markExported(printId)
+        }
+    }
+
     fun deleteEjectedPrint() {
         val state = _uiState.value
         val current = state.ejectedPrint ?: return
         val useRecycleBin = state.recycleBinEnabled
+        val retentionDays = state.recycleBinRetentionDays
         val showPopups = state.actionPopupsEnabled
         developmentJob?.cancel()
         _uiState.update {
@@ -1555,7 +1592,7 @@ class CameraViewModel(
                 ejectedPrint = null,
                 actionPopup = if (showPopups) {
                     ActionPopupState.Message(
-                        if (useRecycleBin) "Moved to Recycle Bin (10 days)"
+                        if (useRecycleBin) "Moved to Recycle Bin ($retentionDays days)"
                         else "Photo deleted"
                     )
                 } else {

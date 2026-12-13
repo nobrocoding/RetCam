@@ -50,13 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -113,7 +107,7 @@ private const val SAMPLE_CAFE_ASSET = "sample_cafe.jpg"
  * recently GPU-shader-graded previews per FilmPack so tapping across cartridges updates
  * all 3 sample scenes instantaneously in real time.
  */
-private object FilmSamplePreviewCache {
+internal object FilmSamplePreviewCache {
     @Volatile
     private var baseBitmaps: List<Bitmap>? = null
 
@@ -649,14 +643,15 @@ private fun FilmPacksEightShotContent(
 }
 
 @Composable
-private fun HorizontalPolaroidSamplePreview(
+internal fun HorizontalPolaroidSamplePreview(
     pack: FilmPack,
     sampleBitmaps: List<Bitmap>,
     sampleLabels: List<String>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     isLoaded: Boolean,
     onSelectSample: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateBitmapTransitions: Boolean = true
 ) {
     val borderColor = if (isLoaded) LoadedBadgeYellow else Color(0xFFDAD5CA)
 
@@ -706,25 +701,40 @@ private fun HorizontalPolaroidSamplePreview(
                                 onSelectSample((pageIndex + 1) % 3)
                             }
                     ) {
-                        Crossfade(
-                            targetState = bitmap,
-                            animationSpec = tween(durationMillis = 170),
-                            label = "sample_shader_crossfade_$pageIndex"
-                        ) { currentBitmap ->
-                            if (currentBitmap != null && !currentBitmap.isRecycled) {
-                                Image(
-                                    bitmap = currentBitmap.asImageBitmap(),
-                                    contentDescription = "${pack.name} preview on $sampleLabel scene",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(buildPackPreviewBrush(pack))
-                                )
+                        if (animateBitmapTransitions) {
+                            Crossfade(
+                                targetState = bitmap,
+                                animationSpec = tween(durationMillis = 170),
+                                label = "sample_shader_crossfade_$pageIndex"
+                            ) { currentBitmap ->
+                                if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                    Image(
+                                        bitmap = currentBitmap.asImageBitmap(),
+                                        contentDescription = "${pack.name} preview on $sampleLabel scene",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(buildPackPreviewBrush(pack))
+                                    )
+                                }
                             }
+                        } else if (bitmap != null && !bitmap.isRecycled) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "${pack.name} preview on $sampleLabel scene",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(buildPackPreviewBrush(pack))
+                            )
                         }
                     }
                 }
@@ -1162,161 +1172,6 @@ private fun CartridgeSelectorItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun FilmPackCreatorContent(
-    onSaveAndLoad: (FilmPack) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var name by remember { mutableStateOf("Custom Lab") }
-    var exposureBias by remember { mutableFloatStateOf(0f) }
-    var contrast by remember { mutableFloatStateOf(1.05f) }
-    var saturation by remember { mutableFloatStateOf(1.0f) }
-    var warmth by remember { mutableFloatStateOf(0.1f) }
-    var tint by remember { mutableFloatStateOf(0f) }
-    var liftedBlacks by remember { mutableFloatStateOf(0.06f) }
-    var grainIntensity by remember { mutableFloatStateOf(0.18f) }
-    var vignette by remember { mutableFloatStateOf(0.22f) }
-    var halation by remember { mutableFloatStateOf(0.10f) }
-    var isMonochrome by remember { mutableStateOf(false) }
-    var doubleVisionOffset by remember { mutableFloatStateOf(0f) }
-    var vhsScanlines by remember { mutableFloatStateOf(0f) }
-
-    val colorScheme = MaterialTheme.colorScheme
-    val palette = LocalRetCamPalette.current
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = { if (it.length <= 24) name = it },
-            label = { Text("Pack Name", style = MaterialTheme.typography.labelMedium) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = palette.accentAmber,
-                unfocusedBorderColor = colorScheme.outline,
-                focusedTextColor = colorScheme.onBackground,
-                unfocusedTextColor = colorScheme.onBackground,
-                focusedLabelColor = palette.accentAmber,
-                unfocusedLabelColor = colorScheme.onSurfaceVariant
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("creator_pack_name_input")
-        )
-
-        CreatorSlider("Exposure", exposureBias, -1.0f..1.0f) { exposureBias = it }
-        CreatorSlider("Contrast", contrast, 0.7f..1.5f) { contrast = it }
-        CreatorSlider("Saturation", saturation, 0f..1.6f) { saturation = it }
-        CreatorSlider("Warmth", warmth, -0.5f..0.5f) { warmth = it }
-        CreatorSlider("Tint", tint, -0.3f..0.3f) { tint = it }
-        CreatorSlider("Lifted Blacks", liftedBlacks, 0f..0.25f) { liftedBlacks = it }
-        CreatorSlider("Grain", grainIntensity, 0f..0.5f) { grainIntensity = it }
-        CreatorSlider("Vignette", vignette, 0f..0.6f) { vignette = it }
-        CreatorSlider("Halation", halation, 0f..0.35f) { halation = it }
-        CreatorSlider("Double Vision", doubleVisionOffset, 0f..0.04f) { doubleVisionOffset = it }
-        CreatorSlider("VHS Scanlines", vhsScanlines, 0f..1f) { vhsScanlines = it }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Monochrome B&W",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colorScheme.onBackground
-            )
-            Switch(
-                checked = isMonochrome,
-                onCheckedChange = { isMonochrome = it },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colorScheme.onSecondary,
-                    checkedTrackColor = palette.accentAmber
-                )
-            )
-        }
-
-        Button(
-            onClick = {
-                val safeName = name.trim().ifEmpty { "Custom Lab" }
-                val pack = FilmPack(
-                    id = "custom_${System.currentTimeMillis()}",
-                    name = safeName,
-                    category = "Custom",
-                    exposureBias = exposureBias,
-                    contrast = contrast,
-                    saturation = saturation,
-                    warmth = warmth,
-                    tint = tint,
-                    liftedBlacks = liftedBlacks,
-                    grainIntensity = grainIntensity,
-                    vignette = vignette,
-                    halation = halation,
-                    isMonochrome = isMonochrome,
-                    doubleVisionOffset = doubleVisionOffset,
-                    vhsScanlines = vhsScanlines
-                )
-                onSaveAndLoad(pack)
-            },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = LoadedBadgeYellow,
-                contentColor = CameraBodyDark
-            ),
-            shape = RoundedCornerShape(50),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("creator_load_button")
-        ) {
-            Text(
-                text = "LOAD CUSTOM PACK",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-    }
-}
-
-@Composable
-private fun CreatorSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val palette = LocalRetCamPalette.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = label, style = MaterialTheme.typography.labelMedium, color = colorScheme.onBackground)
-            Text(
-                text = String.format(Locale.US, "%.2f", value),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.accentAmber
-            )
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = palette.accentAmber,
-                activeTrackColor = palette.accentAmber,
-                inactiveTrackColor = colorScheme.surfaceVariant
-            )
         )
     }
 }

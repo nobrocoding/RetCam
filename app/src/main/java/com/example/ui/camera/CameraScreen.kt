@@ -582,7 +582,7 @@ fun CameraScreen(
                                 if (totalDragY <= -verticalSwipeThresholdPx) {
                                     hasTriggered = true
                                     latestOnSwipeUpOpenGallery()
-                                } else if (totalDragY >= verticalSwipeThresholdPx) {
+                                } else if (totalDragY > 80f) {
                                     hasTriggered = true
                                     latestOnSwipeDownOpenFilmPacks()
                                 }
@@ -638,42 +638,6 @@ fun CameraScreen(
                                 modifier = Modifier.weight(1f),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                // Dark Normal Mode: crisp outlined AUTO chip matching the dark hardware mockup
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = !uiState.proModeEnabled && palette.isDark,
-                                    enter = fadeIn(tween(150)) + expandVertically(tween(160), expandFrom = Alignment.CenterVertically),
-                                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140), shrinkTowards = Alignment.CenterVertically)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .border(
-                                                width = 1.1.dp,
-                                                color = palette.cameraBodyText.copy(alpha = 0.45f),
-                                                shape = RoundedCornerShape(7.dp)
-                                            )
-                                            .clickable(role = Role.Button) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                soundEngine.playSwitchClick(pitch = 1.06f)
-                                                viewModel.toggleProMode()
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                            .testTag("dark_auto_mode_chip")
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.camera_auto_mode_badge),
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp,
-                                            color = palette.cameraBodyText,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-
                                 // Pro Mode: compact capture format (JPG / RAW) & Custom Presets (C1 / C2)
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = uiState.proModeEnabled,
@@ -870,9 +834,9 @@ fun CameraScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                // Light Normal Mode (PRO OFF): Active film stock name (+ Photo Booth MANUAL/AUTO switch) above viewfinder
+                // Normal Mode (PRO OFF): Active film stock name (+ Photo Booth MANUAL/AUTO switch only for Photo Booth)
                 AnimatedVisibility(
-                    visible = !uiState.proModeEnabled && !palette.isDark,
+                    visible = !uiState.proModeEnabled,
                     enter = fadeIn(tween(150)) + expandVertically(tween(170)),
                     exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
                     modifier = Modifier.fillMaxWidth()
@@ -888,25 +852,44 @@ fun CameraScreen(
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .pointerInput(Unit) {
-                                    var dragAccumX = 0f
-                                    var triggered = false
-                                    detectHorizontalDragGestures(
-                                        onDragStart = {
-                                            dragAccumX = 0f
-                                            triggered = false
-                                        },
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            if (!triggered) {
-                                                dragAccumX += dragAmount
-                                                if (abs(dragAccumX) >= headerSwipeThresholdPx) {
-                                                    val delta = if (dragAccumX < 0f) 1 else -1
-                                                    latestCyclePack(delta)
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        var horizontalLocked = false
+                                        var triggered = false
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressedCount = event.changes.count { it.pressed }
+                                            if (pressedCount == 0 || pressedCount >= 2) break
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.first()
+                                            if (!change.pressed) break
+                                            val delta = change.position - change.previousPosition
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (!horizontalLocked) {
+                                                val absX = abs(totalDx)
+                                                val absY = abs(totalDy)
+                                                if (absY > touchSlop && absY >= absX) {
+                                                    // Yield immediately so parent swipe-down/up handles vertical drags cleanly
+                                                    break
+                                                }
+                                                if (absX > touchSlop && absX > absY * 1.15f) {
+                                                    horizontalLocked = true
+                                                }
+                                            }
+                                            if (horizontalLocked) {
+                                                if (change.positionChanged()) change.consume()
+                                                if (!triggered && abs(totalDx) >= headerSwipeThresholdPx) {
+                                                    val dir = if (totalDx < 0f) 1 else -1
+                                                    latestCyclePack(dir)
                                                     triggered = true
                                                 }
                                             }
                                         }
-                                    )
+                                    }
                                 }
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -974,9 +957,9 @@ fun CameraScreen(
                     }
                 }
 
-                // Dark Normal Mode or Pro Mode with Photo Booth active: single centered MANUAL/AUTO toggle above viewfinder
+                // Pro Mode with Photo Booth active: single centered MANUAL/AUTO toggle above viewfinder
                 AnimatedVisibility(
-                    visible = (uiState.proModeEnabled || palette.isDark) && uiState.selectedFilmPack.isPhotoBooth,
+                    visible = uiState.proModeEnabled && uiState.selectedFilmPack.isPhotoBooth,
                     enter = fadeIn(tween(150)) + expandVertically(tween(160)),
                     exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
                     modifier = Modifier.fillMaxWidth()
@@ -1110,45 +1093,6 @@ fun CameraScreen(
                             if (glViewRef === view) glViewRef = null
                         },
                         modifier = Modifier.size(width = targetWidth, height = targetHeight)
-                    )
-                }
-
-                // Dark Normal Mode (PRO OFF): Auto Mode film & exposure telemetry strip below viewfinder
-                AnimatedVisibility(
-                    visible = !uiState.proModeEnabled && palette.isDark,
-                    enter = fadeIn(tween(150)) + expandVertically(tween(180), expandFrom = Alignment.Bottom),
-                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 430.dp)
-                ) {
-                    DarkAutoModeTelemetryStrip(
-                        activePack = uiState.selectedFilmPack,
-                        lastSwipeDirection = lastPackSwipeDirection,
-                        zoomRatio = uiState.zoomRatio,
-                        photoBoothAutoMode = uiState.photoBoothAutoMode,
-                        photoBoothToggleEnabled = !uiState.isCapturing && uiState.photoBoothSequence == null,
-                        swipeThresholdPx = headerSwipeThresholdPx,
-                        onCyclePack = latestCyclePack,
-                        onOpenFilmSheet = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.openFilmPackSheet()
-                        },
-                        onSelectPhotoBoothAuto = { auto ->
-                            if (auto != uiState.photoBoothAutoMode) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                soundEngine.playSwitchClick(pitch = if (auto) 1.06f else 0.96f)
-                                viewModel.setPhotoBoothAutoMode(auto)
-                            }
-                        },
-                        onAdjustZoom = { newZoom ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            soundEngine.playSwitchClick(pitch = if (newZoom >= uiState.zoomRatio) 1.04f else 0.95f)
-                            viewModel.setZoomRatio(newZoom.coerceIn(1f, 8f))
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
                     )
                 }
 
@@ -1533,8 +1477,20 @@ fun CameraScreen(
 
         // Ejection & Developing Screen overlay (kept in composition via persistent AnimatedVisibility so exit never snaps)
         var lastEjectedPrint by remember { mutableStateOf<EjectedPrintState?>(null) }
+        var printPendingDuplicateSave by remember { mutableStateOf<PrintEntity?>(null) }
         if (uiState.ejectedPrint != null) {
             lastEjectedPrint = uiState.ejectedPrint
+        }
+        fun exportEjectedPrint(target: PrintEntity) {
+            coroutineScope.launch {
+                val savedUri = PrintMediaExporter.saveCompositeToGallery(context, target)
+                if (savedUri != null) {
+                    viewModel.markPrintExported(target.id)
+                    viewModel.showOpenInGalleryPopup(savedUri)
+                } else {
+                    viewModel.showStatusMessage("Unable to export print", isError = true)
+                }
+            }
         }
         AnimatedVisibility(
             visible = uiState.ejectedPrint != null,
@@ -1546,15 +1502,15 @@ fun CameraScreen(
                 EjectionDevelopScreen(
                     state = ejected,
                     recycleBinEnabled = uiState.recycleBinEnabled,
+                    recycleBinRetentionDays = uiState.recycleBinRetentionDays,
                     onBackToCamera = viewModel::dismissEjectedPrint,
                     onSavePrintToDevice = {
                         if (ejected.isProcessingGpu || ejected.print.id <= 0L) return@EjectionDevelopScreen
                         coroutineScope.launch {
-                            val savedUri = PrintMediaExporter.saveCompositeToGallery(context, ejected.print)
-                            if (savedUri != null) {
-                                viewModel.showOpenInGalleryPopup(savedUri)
+                            if (PrintMediaExporter.isAlreadySavedToGallery(context, ejected.print)) {
+                                printPendingDuplicateSave = ejected.print
                             } else {
-                                viewModel.showStatusMessage("Unable to export print", isError = true)
+                                exportEjectedPrint(ejected.print)
                             }
                         }
                     },
@@ -1579,6 +1535,46 @@ fun CameraScreen(
                     onDeletePrint = viewModel::deleteEjectedPrint
                 )
             }
+        }
+
+        printPendingDuplicateSave?.let { pendingPrint ->
+            AlertDialog(
+                onDismissRequest = { printPendingDuplicateSave = null },
+                containerColor = palette.settingsCard,
+                titleContentColor = palette.settingsInk,
+                textContentColor = palette.settingsMutedInk,
+                title = {
+                    Text(text = stringResource(R.string.duplicate_save_title))
+                },
+                text = {
+                    Text(text = stringResource(R.string.duplicate_save_message))
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            printPendingDuplicateSave = null
+                            exportEjectedPrint(pendingPrint)
+                        },
+                        modifier = Modifier.testTag("duplicate_save_confirm_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_save_again),
+                            color = palette.settingsAccent
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { printPendingDuplicateSave = null },
+                        modifier = Modifier.testTag("duplicate_save_cancel_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel),
+                            color = palette.settingsMutedInk
+                        )
+                    }
+                }
+            )
         }
 
         // Front-camera full-screen pure white (#FFFFFF) screen flash overlay at max brightness
@@ -1676,6 +1672,7 @@ fun CameraScreen(
             isSoundMuted = uiState.isSoundMuted,
             actionPopupsEnabled = uiState.actionPopupsEnabled,
             recycleBinEnabled = uiState.recycleBinEnabled,
+            recycleBinRetentionDays = uiState.recycleBinRetentionDays,
             allFilmPacks = uiState.allFilmPacks,
             hiddenFilmPackIds = uiState.hiddenFilmPackIds,
             onSelectThemeMode = { mode ->
@@ -1700,6 +1697,11 @@ fun CameraScreen(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 soundEngine.playSwitchClick()
                 viewModel.setRecycleBinEnabled(enabled)
+            },
+            onSelectRecycleBinRetentionDays = { days ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                soundEngine.playSwitchClick(pitch = 1.04f)
+                viewModel.setRecycleBinRetentionDays(days)
             },
             onToggleFilmPackVisibility = { packId, visible ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2325,36 +2327,47 @@ private fun RoundedSquareViewfinder(
                             }
                         }
                     }
-                    // 1-finger horizontal swipe cycles film packs (vertical drags pass straight to root detectVerticalDragGestures)
+                    // Axis-locked 1-finger horizontal swipe cycles film packs; vertical drags yield immediately to parent
                     .pointerInput(Unit) {
-                        var totalDragX = 0f
-                        var hasTriggeredHorizontal = false
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                totalDragX = 0f
-                                hasTriggeredHorizontal = false
-                            },
-                            onDragEnd = {
-                                totalDragX = 0f
-                                hasTriggeredHorizontal = false
-                            },
-                            onDragCancel = {
-                                totalDragX = 0f
-                                hasTriggeredHorizontal = false
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                if (latestIsCountingDown) return@detectHorizontalDragGestures
-                                change.consume()
-                                if (!hasTriggeredHorizontal) {
-                                    totalDragX += dragAmount
-                                    if (abs(totalDragX) >= swipeThresholdPx) {
-                                        val delta = if (totalDragX < 0f) 1 else -1
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDragX = 0f
+                            var totalDragY = 0f
+                            var horizontalLocked = false
+                            var hasTriggeredHorizontal = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0 || pressedCount >= 2) break
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.first()
+                                if (!change.pressed) break
+                                if (latestIsCountingDown) break
+                                val delta = change.position - change.previousPosition
+                                totalDragX += delta.x
+                                totalDragY += delta.y
+                                if (!horizontalLocked) {
+                                    val absX = abs(totalDragX)
+                                    val absY = abs(totalDragY)
+                                    if (absY > touchSlop && absY >= absX) {
+                                        // Vertical drag: leave unconsumed so parent detectVerticalDragGestures fires reliably
+                                        break
+                                    }
+                                    if (absX > touchSlop && absX > absY * 1.15f) {
+                                        horizontalLocked = true
+                                    }
+                                }
+                                if (horizontalLocked) {
+                                    if (change.positionChanged()) change.consume()
+                                    if (!hasTriggeredHorizontal && abs(totalDragX) >= swipeThresholdPx) {
+                                        val deltaPack = if (totalDragX < 0f) 1 else -1
                                         hasTriggeredHorizontal = true
-                                        latestOnSwipeFilmPack(delta)
+                                        latestOnSwipeFilmPack(deltaPack)
                                     }
                                 }
                             }
-                        )
+                        }
                     }
                     .testTag("viewfinder_gesture_layer")
             )
@@ -2727,213 +2740,6 @@ private fun ManualPhotoBoothProgressPill(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DarkAutoModeTelemetryStrip(
-    activePack: FilmPack,
-    lastSwipeDirection: Int,
-    zoomRatio: Float,
-    photoBoothAutoMode: Boolean,
-    photoBoothToggleEnabled: Boolean,
-    swipeThresholdPx: Float,
-    onCyclePack: (Int) -> Unit,
-    onOpenFilmSheet: () -> Unit,
-    onSelectPhotoBoothAuto: (Boolean) -> Unit,
-    onAdjustZoom: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        // Line 1: AUTO MODE • FILM: <PACK NAME> (+ Photo Booth MANUAL/AUTO toggle when Photo Booth active)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(Unit) {
-                    var dragAccumX = 0f
-                    var triggered = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            dragAccumX = 0f
-                            triggered = false
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            if (!triggered) {
-                                dragAccumX += dragAmount
-                                if (abs(dragAccumX) >= swipeThresholdPx) {
-                                    val delta = if (dragAccumX < 0f) 1 else -1
-                                    onCyclePack(delta)
-                                    triggered = true
-                                }
-                            }
-                        }
-                    )
-                }
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenFilmSheet)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("active_film_label_above_viewfinder"),
-                contentAlignment = Alignment.Center
-            ) {
-                AnimatedContent(
-                    targetState = activePack,
-                    transitionSpec = {
-                        val dir = if (lastSwipeDirection >= 0) 1 else -1
-                        (slideInHorizontally(tween(180)) { dir * it / 3 } + fadeIn(tween(150)))
-                            .togetherWith(
-                                slideOutHorizontally(tween(160)) { -dir * it / 3 } + fadeOut(tween(120))
-                            )
-                    },
-                    label = "dark_auto_film_label_transition"
-                ) { pack ->
-                    Text(
-                        text = if (pack.isPhotoBooth) {
-                            val modeTag = if (photoBoothAutoMode) "AUTO TIMER" else "MANUAL"
-                            "$modeTag  •  PHOTO BOOTH"
-                        } else {
-                            "AUTO MODE  •  FILM: ${pack.name.uppercase(Locale.US)}"
-                        },
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp,
-                        letterSpacing = 1.0.sp,
-                        color = Color(0xFFF2F1ED),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Line 2: AUTO EXPOSURE | AUTO ISO / SHUTTER | COLOR (or B&W) — spaced safely so labels never collide on narrow screens
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.camera_auto_exposure),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 9.sp,
-                letterSpacing = 0.4.sp,
-                color = Color(0xFF93969E),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Text(
-                text = stringResource(R.string.camera_auto_iso_shutter),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 9.sp,
-                letterSpacing = 0.4.sp,
-                color = Color(0xFF93969E),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.3f)
-            )
-            Text(
-                text = stringResource(
-                    if (activePack.isMonochrome) R.string.camera_bw_label else R.string.camera_color_label
-                ),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 9.sp,
-                letterSpacing = 0.4.sp,
-                color = Color(0xFF93969E),
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        // Crisp dark divider hairline
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.12f))
-        )
-
-        // Line 3: Interactive compact - • AUTO • + quick zoom nudge & reset control
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "−",
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (zoomRatio > 1.05f) Color(0xFFD6D8DE) else Color(0xFF5D6068),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = zoomRatio > 1.05f) {
-                        onAdjustZoom((zoomRatio - 0.5f).coerceAtLeast(1f))
-                    }
-                    .padding(horizontal = 8.dp, vertical = 1.dp)
-                    .testTag("dark_auto_zoom_out")
-            )
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF8C8F98))
-            )
-            Text(
-                text = if (zoomRatio <= 1.05f) {
-                    stringResource(R.string.camera_auto_mode_badge)
-                } else {
-                    String.format(Locale.US, "%.1fx", zoomRatio)
-                },
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.9.sp,
-                color = if (zoomRatio <= 1.05f) Color(0xFFECEBE6) else LedAmber,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = zoomRatio > 1.05f) {
-                        onAdjustZoom(1f)
-                    }
-                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                    .testTag("dark_auto_zoom_reset")
-            )
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF5F626A))
-            )
-            Text(
-                text = "+",
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (zoomRatio < 7.95f) Color(0xFFD6D8DE) else Color(0xFF5D6068),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = zoomRatio < 7.95f) {
-                        onAdjustZoom((zoomRatio + 0.5f).coerceAtMost(8f))
-                    }
-                    .padding(horizontal = 8.dp, vertical = 1.dp)
-                    .testTag("dark_auto_zoom_in")
-            )
         }
     }
 }
@@ -3591,6 +3397,7 @@ private fun RedTactileShutterButton(
 private fun EjectionDevelopScreen(
     state: EjectedPrintState,
     recycleBinEnabled: Boolean,
+    recycleBinRetentionDays: Int,
     onBackToCamera: () -> Unit,
     onSavePrintToDevice: () -> Unit,
     onSharePrint: () -> Unit,
@@ -3895,10 +3702,11 @@ private fun EjectionDevelopScreen(
             },
             text = {
                 Text(
-                    text = stringResource(
-                        if (recycleBinEnabled) R.string.delete_confirm_message
-                        else R.string.permanent_delete_confirm_message
-                    )
+                    text = if (recycleBinEnabled) {
+                        stringResource(R.string.delete_confirm_message_dynamic, recycleBinRetentionDays)
+                    } else {
+                        stringResource(R.string.permanent_delete_confirm_message)
+                    }
                 )
             },
             confirmButton = {

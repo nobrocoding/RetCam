@@ -66,9 +66,19 @@ class PrintRepository(
         printDao.updateDeveloped(id, true)
     }
 
-    /** Soft-deletes a print into the 10-day Recycle Bin without erasing its image files yet. */
+    suspend fun markExported(id: Long) {
+        printDao.markExported(id)
+    }
+
+    /** Soft-deletes a print into the Recycle Bin without erasing its image files yet. */
     suspend fun moveToRecycleBin(print: PrintEntity) = withContext(Dispatchers.IO) {
         printDao.moveToRecycleBin(print.id, System.currentTimeMillis())
+    }
+
+    /** Soft-deletes a batch of prints into the Recycle Bin without erasing their image files yet. */
+    suspend fun movePrintsToRecycleBin(prints: List<PrintEntity>) = withContext(Dispatchers.IO) {
+        if (prints.isEmpty()) return@withContext
+        printDao.movePrintsToRecycleBin(prints.map { it.id }, System.currentTimeMillis())
     }
 
     /** Restores a print from the Recycle Bin back to the active gallery. */
@@ -76,11 +86,27 @@ class PrintRepository(
         printDao.restoreFromRecycleBin(print.id)
     }
 
+    /** Restores a batch of prints from the Recycle Bin back to the active gallery. */
+    suspend fun restorePrintsFromRecycleBin(prints: List<PrintEntity>) = withContext(Dispatchers.IO) {
+        if (prints.isEmpty()) return@withContext
+        printDao.restorePrintsFromRecycleBin(prints.map { it.id })
+    }
+
     /** Permanently deletes a print from Room and erases its local JPEG files from disk. */
     suspend fun deletePermanently(print: PrintEntity) = withContext(Dispatchers.IO) {
         printDao.deletePrintById(print.id)
         runCatching { File(print.imagePath).delete() }
         runCatching { File(print.compositePath).delete() }
+    }
+
+    /** Permanently deletes a batch of prints from Room and erases their local JPEG files from disk. */
+    suspend fun deletePrintsPermanently(prints: List<PrintEntity>) = withContext(Dispatchers.IO) {
+        if (prints.isEmpty()) return@withContext
+        printDao.deletePrintsByIds(prints.map { it.id })
+        prints.forEach { print ->
+            runCatching { File(print.imagePath).delete() }
+            runCatching { File(print.compositePath).delete() }
+        }
     }
 
     /** Empties every item currently in the Recycle Bin permanently. */
@@ -93,9 +119,12 @@ class PrintRepository(
         }
     }
 
-    /** Auto-deletes any Recycle Bin items older than 10 days from both Room and disk. */
-    suspend fun purgeExpiredRecycleBin() = withContext(Dispatchers.IO) {
-        val cutoff = System.currentTimeMillis() - RECYCLE_BIN_RETENTION_MS
+    /** Auto-deletes any Recycle Bin items older than [retentionDays] from both Room and disk. */
+    suspend fun purgeExpiredRecycleBin(
+        retentionDays: Int = RECYCLE_BIN_RETENTION_DAYS
+    ) = withContext(Dispatchers.IO) {
+        val safeDays = retentionDays.coerceAtLeast(1)
+        val cutoff = System.currentTimeMillis() - (safeDays * DAY_MILLIS)
         val expired = printDao.getExpiredDeletedPrints(cutoff)
         expired.forEach { print ->
             printDao.deletePrintById(print.id)
@@ -109,11 +138,17 @@ class PrintRepository(
         const val DAY_MILLIS = 24L * 60L * 60L * 1000L
         const val RECYCLE_BIN_RETENTION_MS = RECYCLE_BIN_RETENTION_DAYS * DAY_MILLIS
 
-        fun daysRemaining(deletedAt: Long?, now: Long = System.currentTimeMillis()): Int {
-            if (deletedAt == null) return RECYCLE_BIN_RETENTION_DAYS
-            val remainingMs = (deletedAt + RECYCLE_BIN_RETENTION_MS - now).coerceAtLeast(0L)
+        fun daysRemaining(
+            deletedAt: Long?,
+            retentionDays: Int = RECYCLE_BIN_RETENTION_DAYS,
+            now: Long = System.currentTimeMillis()
+        ): Int {
+            val safeDays = retentionDays.coerceAtLeast(1)
+            if (deletedAt == null) return safeDays
+            val retentionMs = safeDays * DAY_MILLIS
+            val remainingMs = (deletedAt + retentionMs - now).coerceAtLeast(0L)
             return ceil(remainingMs.toDouble() / DAY_MILLIS.toDouble()).toInt()
-                .coerceIn(1, RECYCLE_BIN_RETENTION_DAYS)
+                .coerceIn(1, safeDays)
         }
     }
 }

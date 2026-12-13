@@ -21,7 +21,8 @@ data class PrintEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isDeveloped: Boolean = false,
     val aspectFormat: String = AspectFormat.SQUARE_1_1.name,
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val isExported: Boolean = false
 ) {
     val resolvedAspectFormat: AspectFormat
         get() = AspectFormat.fromName(aspectFormat)

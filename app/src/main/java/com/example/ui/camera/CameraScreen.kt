@@ -38,9 +38,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -57,6 +59,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -125,6 +128,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -217,6 +221,7 @@ import kotlin.math.sin
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
+    isGalleryOpen: Boolean = false,
     onOpenGallery: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -500,11 +505,52 @@ fun CameraScreen(
             .background(palette.cameraBody)
     ) {
         val headerSwipeThresholdPx = with(LocalDensity.current) { 44.dp.toPx() }
+        val verticalSwipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
         var lastPackSwipeDirection by remember { mutableIntStateOf(1) }
         val latestCyclePack by rememberUpdatedState { delta: Int ->
             lastPackSwipeDirection = delta
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             viewModel.cycleFilmPack(delta)
+        }
+        val canHandleHomeVerticalSwipe = !isGalleryOpen &&
+            !isReviewVisible &&
+            !uiState.isCapturing &&
+            uiState.photoBoothSequence == null &&
+            !uiState.showSettingsDialog &&
+            !uiState.showFilmPackSheet &&
+            !uiState.showProToolsSheet &&
+            !uiState.showReloadDialog &&
+            !isFlippingCamera
+        val latestCanHandleVerticalSwipe by rememberUpdatedState(canHandleHomeVerticalSwipe)
+        val latestOnSwipeUpOpenGallery by rememberUpdatedState {
+            if (latestCanHandleVerticalSwipe) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                soundEngine.playSwitchClick(pitch = 1.04f)
+                onOpenGallery()
+            }
+        }
+        val latestOnSwipeDownOpenFilmPacks by rememberUpdatedState {
+            if (latestCanHandleVerticalSwipe) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                soundEngine.playSwitchClick(pitch = 0.98f)
+                viewModel.openFilmPackSheet()
+            }
+        }
+
+        // Hoisted vertical swipe state: always reset on initial composition, on return from
+        // Gallery/Film Packs, and in both onDragEnd and onDragCancel so repeated swipes never stall.
+        var totalDragY by remember { mutableFloatStateOf(0f) }
+        var hasTriggered by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            totalDragY = 0f
+            hasTriggered = false
+        }
+        LaunchedEffect(isGalleryOpen, uiState.showFilmPackSheet) {
+            if (!isGalleryOpen && !uiState.showFilmPackSheet) {
+                totalDragY = 0f
+                hasTriggered = false
+            }
         }
 
         // 3-Zone Tactile Analog Camera Body:
@@ -512,7 +558,39 @@ fun CameraScreen(
         // 1. Cream/Graphite top header bar (RETCAM + PRO switch, optional RAW+JPG/C1/C2 + Live Histogram, Settings gear)
         // 2. Matte dark charcoal (#1E1E20) middle bay (active film name or Pro HUD + rounded viewfinder + Pro Core Strip)
         // 3. Cream/Graphite bottom camera body (molded seam lines, Gallery + 8 SHOTS counter, 4 labeled buttons + concentric red shutter, engraved footer)
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Home Screen Vertical Swipes: Swipe Up -> Gallery, Swipe Down -> Film Packs sheet
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            totalDragY = 0f
+                            hasTriggered = false
+                        },
+                        onDragEnd = {
+                            totalDragY = 0f
+                            hasTriggered = false
+                        },
+                        onDragCancel = {
+                            totalDragY = 0f
+                            hasTriggered = false
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (!hasTriggered && latestCanHandleVerticalSwipe) {
+                                totalDragY += dragAmount
+                                if (totalDragY <= -verticalSwipeThresholdPx) {
+                                    hasTriggered = true
+                                    latestOnSwipeUpOpenGallery()
+                                } else if (totalDragY >= verticalSwipeThresholdPx) {
+                                    hasTriggered = true
+                                    latestOnSwipeDownOpenFilmPacks()
+                                }
+                            }
+                        }
+                    )
+                }
+        ) {
             val screenMaxWidth = maxWidth
             val screenMaxHeight = maxHeight
             val isVeryNarrow = screenMaxWidth < 340.dp
@@ -551,6 +629,7 @@ fun CameraScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = if (isCompactHeight) 56.dp else 64.dp)
                                 .padding(horizontal = headerHPad, vertical = headerVPad),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -562,8 +641,8 @@ fun CameraScreen(
                                 // Dark Normal Mode: crisp outlined AUTO chip matching the dark hardware mockup
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = !uiState.proModeEnabled && palette.isDark,
-                                    enter = fadeIn(tween(180)),
-                                    exit = fadeOut(tween(140))
+                                    enter = fadeIn(tween(150)) + expandVertically(tween(160), expandFrom = Alignment.CenterVertically),
+                                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140), shrinkTowards = Alignment.CenterVertically)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -598,8 +677,8 @@ fun CameraScreen(
                                 // Pro Mode: compact capture format (JPG / RAW) & Custom Presets (C1 / C2)
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = uiState.proModeEnabled,
-                                    enter = fadeIn(tween(180)),
-                                    exit = fadeOut(tween(140))
+                                    enter = fadeIn(tween(150)) + expandVertically(tween(160), expandFrom = Alignment.CenterVertically),
+                                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140), shrinkTowards = Alignment.CenterVertically)
                                 ) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -678,18 +757,11 @@ fun CameraScreen(
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier.padding(horizontal = 6.dp)
                             ) {
-                                val targetWordmarkHeight = when {
-                                    uiState.proModeEnabled && isVeryNarrow -> 14.dp
-                                    uiState.proModeEnabled && isNarrowWidth -> 15.5.dp
-                                    uiState.proModeEnabled -> 17.5.dp
-                                    isNarrowWidth -> 18.5.dp
-                                    else -> 20.5.dp
+                                val wordmarkHeight = when {
+                                    isVeryNarrow -> 15.dp
+                                    isNarrowWidth -> 17.dp
+                                    else -> 19.dp
                                 }
-                                val wordmarkHeight by animateDpAsState(
-                                    targetValue = targetWordmarkHeight,
-                                    animationSpec = tween(180),
-                                    label = "retcam_wordmark_height"
-                                )
                                 Image(
                                     painter = painterResource(id = R.drawable.ic_retcam_wordmark),
                                     contentDescription = stringResource(R.string.brand_header),
@@ -723,8 +795,8 @@ fun CameraScreen(
                                 ) {
                                     AnimatedVisibility(
                                         visible = uiState.proModeEnabled,
-                                        enter = fadeIn(tween(180)),
-                                        exit = fadeOut(tween(140))
+                                        enter = fadeIn(tween(150)) + expandVertically(tween(160), expandFrom = Alignment.CenterVertically),
+                                        exit = fadeOut(tween(120)) + shrinkVertically(tween(140), shrinkTowards = Alignment.CenterVertically)
                                     ) {
                                         ProTopBarHistogram(
                                             data = uiState.histogramData,
@@ -799,7 +871,12 @@ fun CameraScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                 // Light Normal Mode (PRO OFF): Active film stock name (+ Photo Booth MANUAL/AUTO switch) above viewfinder
-                if (!uiState.proModeEnabled && !palette.isDark) {
+                AnimatedVisibility(
+                    visible = !uiState.proModeEnabled && !palette.isDark,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(170)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -895,8 +972,15 @@ fun CameraScreen(
                             )
                         }
                     }
-                } else if (uiState.selectedFilmPack.isPhotoBooth) {
-                    // Dark Normal Mode or Pro Mode with Photo Booth active: single centered MANUAL/AUTO toggle above viewfinder
+                }
+
+                // Dark Normal Mode or Pro Mode with Photo Booth active: single centered MANUAL/AUTO toggle above viewfinder
+                AnimatedVisibility(
+                    visible = (uiState.proModeEnabled || palette.isDark) && uiState.selectedFilmPack.isPhotoBooth,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(160)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -998,6 +1082,12 @@ fun CameraScreen(
                         onSwipeFilmPack = { delta ->
                             latestCyclePack(delta)
                         },
+                        onSwipeUpOpenGallery = {
+                            latestOnSwipeUpOpenGallery()
+                        },
+                        onSwipeDownOpenFilmPacks = {
+                            latestOnSwipeDownOpenFilmPacks()
+                        },
                         onCartridgeLatchRelease = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             soundEngine.playCartridgeLatchRelease()
@@ -1024,7 +1114,14 @@ fun CameraScreen(
                 }
 
                 // Dark Normal Mode (PRO OFF): Auto Mode film & exposure telemetry strip below viewfinder
-                if (!uiState.proModeEnabled && palette.isDark) {
+                AnimatedVisibility(
+                    visible = !uiState.proModeEnabled && palette.isDark,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(180), expandFrom = Alignment.Bottom),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 430.dp)
+                ) {
                     DarkAutoModeTelemetryStrip(
                         activePack = uiState.selectedFilmPack,
                         lastSwipeDirection = lastPackSwipeDirection,
@@ -1051,7 +1148,6 @@ fun CameraScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 430.dp)
                             .padding(top = 4.dp)
                     )
                 }
@@ -1059,8 +1155,8 @@ fun CameraScreen(
                 // Pro Mode (PRO ON): 5 Core Controls (ISO, SHUTTER, EV, MF, WB) + Fine Horizontal Tick-Slider
                 AnimatedVisibility(
                     visible = uiState.proModeEnabled,
-                    enter = expandVertically(tween(200)) + fadeIn(tween(160)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(130)),
+                    enter = fadeIn(tween(150)) + expandVertically(tween(180), expandFrom = Alignment.Bottom),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 440.dp)
@@ -1435,47 +1531,62 @@ fun CameraScreen(
         }
         }
 
-        // Ejection & Developing Screen overlay
-        uiState.ejectedPrint?.let { ejected ->
-            EjectionDevelopScreen(
-                state = ejected,
-                recycleBinEnabled = uiState.recycleBinEnabled,
-                onBackToCamera = viewModel::dismissEjectedPrint,
-                onSavePrintToDevice = {
-                    if (ejected.isProcessingGpu || ejected.print.id <= 0L) return@EjectionDevelopScreen
-                    coroutineScope.launch {
-                        val savedUri = PrintMediaExporter.saveCompositeToGallery(context, ejected.print)
-                        if (savedUri != null) {
-                            viewModel.showOpenInGalleryPopup(savedUri)
-                        } else {
-                            viewModel.showStatusMessage("Unable to export print", isError = true)
+        // Ejection & Developing Screen overlay (kept in composition via persistent AnimatedVisibility so exit never snaps)
+        var lastEjectedPrint by remember { mutableStateOf<EjectedPrintState?>(null) }
+        if (uiState.ejectedPrint != null) {
+            lastEjectedPrint = uiState.ejectedPrint
+        }
+        AnimatedVisibility(
+            visible = uiState.ejectedPrint != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 10 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 8 }
+        ) {
+            val ejected = uiState.ejectedPrint ?: lastEjectedPrint
+            if (ejected != null) {
+                EjectionDevelopScreen(
+                    state = ejected,
+                    recycleBinEnabled = uiState.recycleBinEnabled,
+                    onBackToCamera = viewModel::dismissEjectedPrint,
+                    onSavePrintToDevice = {
+                        if (ejected.isProcessingGpu || ejected.print.id <= 0L) return@EjectionDevelopScreen
+                        coroutineScope.launch {
+                            val savedUri = PrintMediaExporter.saveCompositeToGallery(context, ejected.print)
+                            if (savedUri != null) {
+                                viewModel.showOpenInGalleryPopup(savedUri)
+                            } else {
+                                viewModel.showStatusMessage("Unable to export print", isError = true)
+                            }
                         }
-                    }
-                },
-                onSharePrint = {
-                    if (ejected.isProcessingGpu || ejected.print.id <= 0L) return@EjectionDevelopScreen
-                    val compositeFile = File(ejected.print.compositePath)
-                    val shareFile = if (compositeFile.exists()) compositeFile else File(ejected.print.imagePath)
-                    if (shareFile.exists()) {
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            shareFile
-                        )
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/jpeg"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    onSharePrint = {
+                        if (ejected.isProcessingGpu || ejected.print.id <= 0L) return@EjectionDevelopScreen
+                        val compositeFile = File(ejected.print.compositePath)
+                        val shareFile = if (compositeFile.exists()) compositeFile else File(ejected.print.imagePath)
+                        if (shareFile.exists()) {
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                shareFile
+                            )
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/jpeg"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Share Polaroid Print"))
                         }
-                        context.startActivity(Intent.createChooser(intent, "Share Polaroid Print"))
-                    }
-                },
-                onDeletePrint = viewModel::deleteEjectedPrint
-            )
+                    },
+                    onDeletePrint = viewModel::deleteEjectedPrint
+                )
+            }
         }
 
         // Front-camera full-screen pure white (#FFFFFF) screen flash overlay at max brightness
-        if (uiState.frontScreenFlashActive) {
+        AnimatedVisibility(
+            visible = uiState.frontScreenFlashActive,
+            enter = fadeIn(tween(25)),
+            exit = fadeOut(tween(140))
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1495,52 +1606,52 @@ fun CameraScreen(
         )
     }
 
-    if (uiState.showProToolsSheet && uiState.proModeEnabled) {
-        ProToolsBottomSheet(
-            settings = uiState.proSettings,
-            capabilities = uiState.proCapabilities,
-            selectedTab = uiState.selectedProTab,
-            hasPresetC1 = uiState.hasPresetC1,
-            hasPresetC2 = uiState.hasPresetC2,
-            onSelectTab = { tab ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                soundEngine.playSwitchClick(pitch = 1.02f)
-                viewModel.selectProTab(tab)
-            },
-            onUpdateSettings = viewModel::updateProSettings,
-            onMfDraggingChanged = viewModel::setMfDragging,
-            onSelectPhysicalLens = {},
-            onImportCubeLut = {},
-            onClearCubeLut = {},
-            onSavePreset = { slot ->
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                soundEngine.playSwitchClick(pitch = 1.12f)
-                viewModel.saveProPreset(slot)
-            },
-            onLoadPreset = { slot ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                soundEngine.playSwitchClick(pitch = 0.98f)
-                viewModel.loadProPreset(slot)
-            },
-            onResetPro = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                soundEngine.playSwitchClick(pitch = 0.90f)
-                viewModel.resetProSettings()
-            },
-            onDismiss = viewModel::dismissProToolsSheet
-        )
-    }
+    // Persistent ModalBottomSheets driven by boolean visible state so hide() exit animations complete cleanly
+    ProToolsBottomSheet(
+        visible = uiState.showProToolsSheet && uiState.proModeEnabled,
+        settings = uiState.proSettings,
+        capabilities = uiState.proCapabilities,
+        selectedTab = uiState.selectedProTab,
+        hasPresetC1 = uiState.hasPresetC1,
+        hasPresetC2 = uiState.hasPresetC2,
+        onSelectTab = { tab ->
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            soundEngine.playSwitchClick(pitch = 1.02f)
+            viewModel.selectProTab(tab)
+        },
+        onUpdateSettings = viewModel::updateProSettings,
+        onMfDraggingChanged = viewModel::setMfDragging,
+        onSelectPhysicalLens = {},
+        onImportCubeLut = {},
+        onClearCubeLut = {},
+        onSavePreset = { slot ->
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            soundEngine.playSwitchClick(pitch = 1.12f)
+            viewModel.saveProPreset(slot)
+        },
+        onLoadPreset = { slot ->
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            soundEngine.playSwitchClick(pitch = 0.98f)
+            viewModel.loadProPreset(slot)
+        },
+        onResetPro = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            soundEngine.playSwitchClick(pitch = 0.90f)
+            viewModel.resetProSettings()
+        },
+        onDismiss = viewModel::dismissProToolsSheet
+    )
 
-    if (uiState.showFilmPackSheet) {
-        FilmPackSheet(
-            filmPacks = uiState.filmPacks,
-            packPreviewModels = uiState.packPreviewModels,
-            selectedPackId = uiState.selectedFilmPack.id,
-            onSelectPack = viewModel::selectFilmPack,
-            onCreateCustomPack = viewModel::addAndLoadCustomPack,
-            onDismiss = viewModel::dismissFilmPackSheet
-        )
-    }
+    FilmPackSheet(
+        visible = uiState.showFilmPackSheet,
+        filmPacks = uiState.filmPacks,
+        packPreviewModels = uiState.packPreviewModels,
+        selectedPackId = uiState.selectedFilmPack.id,
+        onSelectPack = { viewModel.selectFilmPack(it) },
+        onReloadPack = viewModel::reloadFilmPack,
+        onCreateCustomPack = viewModel::addAndLoadCustomPack,
+        onDismiss = viewModel::dismissFilmPackSheet
+    )
 
     if (uiState.showReloadDialog) {
         PackReloadDialog(
@@ -2004,6 +2115,8 @@ private fun RoundedSquareViewfinder(
     onTapToFocus: (Offset, Float, Float) -> Unit,
     onDoubleTapFlipCamera: () -> Unit,
     onSwipeFilmPack: (Int) -> Unit,
+    onSwipeUpOpenGallery: () -> Unit,
+    onSwipeDownOpenFilmPacks: () -> Unit,
     onCartridgeLatchRelease: () -> Unit,
     onCartridgeSnap: () -> Unit,
     onFilmSwapFinished: (Long) -> Unit,
@@ -2017,6 +2130,7 @@ private fun RoundedSquareViewfinder(
 ) {
     val haptics = LocalHapticFeedback.current
     val swipeThresholdPx = with(LocalDensity.current) { 54.dp.toPx() }
+    val verticalSwipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
     val emptyClipRect = remember { Rect(0, 0, 0, 0) }
 
     var viewfinderSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2028,6 +2142,8 @@ private fun RoundedSquareViewfinder(
     val latestOnTapToFocus by rememberUpdatedState(onTapToFocus)
     val latestOnDoubleTapFlip by rememberUpdatedState(onDoubleTapFlipCamera)
     val latestOnSwipeFilmPack by rememberUpdatedState(onSwipeFilmPack)
+    val latestOnSwipeUpOpenGallery by rememberUpdatedState(onSwipeUpOpenGallery)
+    val latestOnSwipeDownOpenFilmPacks by rememberUpdatedState(onSwipeDownOpenFilmPacks)
     val latestIsCountingDown by rememberUpdatedState(photoBoothSequence != null)
 
     val normalizedFlip = flipRotationY.coerceIn(0f, 180f)
@@ -2148,6 +2264,7 @@ private fun RoundedSquareViewfinder(
             // - Double tap: Flip front/rear camera
             // - Pinch (detectTransformGestures): Smooth 1x–8x zoom synced with bottom tick-bar + haptics
             // - Horizontal swipe left/right: Cycle film packs with subtle haptic tick
+            // - Vertical swipe up/down: Open Gallery (swipe up) or Film Packs sheet (swipe down)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2173,49 +2290,71 @@ private fun RoundedSquareViewfinder(
                             }
                         )
                     }
+                    // 2-finger-only pinch-to-zoom (never swallows 1-finger horizontal or vertical swipes)
                     .pointerInput(Unit) {
-                        var workingZoom = latestZoom
-                        var lastHapticTick = ((latestZoom - 1f) * 4f).roundToInt()
-                        var isPinching = false
-                        var swipeConsumed = false
-                        var swipeAccumX = 0f
-                        var lastEventTimeMs = 0L
-
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            if (latestIsCountingDown) return@detectTransformGestures
-                            val now = System.currentTimeMillis()
-                            if (now - lastEventTimeMs > 200L) {
-                                // Start of a new touch sequence
-                                workingZoom = latestZoom
-                                lastHapticTick = ((workingZoom - 1f) * 4f).roundToInt()
-                                isPinching = false
-                                swipeConsumed = false
-                                swipeAccumX = 0f
-                            }
-                            lastEventTimeMs = now
-
-                            if (abs(zoom - 1f) > 0.008f) {
-                                isPinching = true
-                                swipeConsumed = true
-                                workingZoom = (workingZoom * zoom).coerceIn(1f, 8f)
-                                val tick = ((workingZoom - 1f) * 4f).roundToInt()
-                                if (tick != lastHapticTick) {
-                                    lastHapticTick = tick
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestOnZoomDetentTick(((workingZoom - 1f) / 7f).coerceIn(0f, 1f))
-                                }
-                                latestOnZoomChange(workingZoom)
-                            } else if (!isPinching && !swipeConsumed) {
-                                if (abs(pan.x) > abs(pan.y) * 1.15f) {
-                                    swipeAccumX += pan.x
-                                    if (abs(swipeAccumX) >= swipeThresholdPx) {
-                                        val delta = if (swipeAccumX < 0f) 1 else -1
-                                        latestOnSwipeFilmPack(delta)
-                                        swipeConsumed = true
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var workingZoom = latestZoom
+                            var lastHapticTick = ((workingZoom - 1f) * 4f).roundToInt()
+                            var activePinch = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) break
+                                if (pressedCount >= 2 && !latestIsCountingDown) {
+                                    if (!activePinch) {
+                                        activePinch = true
+                                        workingZoom = latestZoom
+                                        lastHapticTick = ((workingZoom - 1f) * 4f).roundToInt()
+                                    }
+                                    val zoomChange = event.calculateZoom()
+                                    if (abs(zoomChange - 1f) > 0.004f) {
+                                        workingZoom = (workingZoom * zoomChange).coerceIn(1f, 8f)
+                                        val tick = ((workingZoom - 1f) * 4f).roundToInt()
+                                        if (tick != lastHapticTick) {
+                                            lastHapticTick = tick
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnZoomDetentTick(((workingZoom - 1f) / 7f).coerceIn(0f, 1f))
+                                        }
+                                        latestOnZoomChange(workingZoom)
+                                    }
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) change.consume()
                                     }
                                 }
                             }
                         }
+                    }
+                    // 1-finger horizontal swipe cycles film packs (vertical drags pass straight to root detectVerticalDragGestures)
+                    .pointerInput(Unit) {
+                        var totalDragX = 0f
+                        var hasTriggeredHorizontal = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                totalDragX = 0f
+                                hasTriggeredHorizontal = false
+                            },
+                            onDragEnd = {
+                                totalDragX = 0f
+                                hasTriggeredHorizontal = false
+                            },
+                            onDragCancel = {
+                                totalDragX = 0f
+                                hasTriggeredHorizontal = false
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                if (latestIsCountingDown) return@detectHorizontalDragGestures
+                                change.consume()
+                                if (!hasTriggeredHorizontal) {
+                                    totalDragX += dragAmount
+                                    if (abs(totalDragX) >= swipeThresholdPx) {
+                                        val delta = if (totalDragX < 0f) 1 else -1
+                                        hasTriggeredHorizontal = true
+                                        latestOnSwipeFilmPack(delta)
+                                    }
+                                }
+                            }
+                        )
                     }
                     .testTag("viewfinder_gesture_layer")
             )
@@ -2431,6 +2570,7 @@ private fun RoundedSquareViewfinder(
         filmSwapAnimation?.let { swap ->
             FilmCartridgeSwapOverlay(
                 swapState = swap,
+                swapDirection = swap.swapDirection,
                 onLatchRelease = onCartridgeLatchRelease,
                 onCartridgeSnap = onCartridgeSnap,
                 onFinished = { onFilmSwapFinished(swap.eventId) }

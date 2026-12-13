@@ -1,14 +1,20 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,19 +33,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -55,18 +66,21 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,10 +88,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.FilmPack
+import com.example.graphics.FilmShaderRenderer
 import com.example.ui.theme.CameraBodyDark
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -86,30 +99,131 @@ import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
+private const val SAMPLE_PREVIEW_SIZE_PX = 440
+private const val SAMPLE_PORTRAIT_ASSET = "sample_portrait.jpg"
+private const val SAMPLE_CAFE_ASSET = "sample_cafe.jpg"
+
 /**
- * Dark charcoal (#1E1E20) Film Packs bottom sheet featuring:
- * - "Film Packs" header
- * - Segmented tabs: "Film Packs" | "Film Pack Creator"
- * - Category filters + horizontal carousel of 23 Polaroid preview cards (active pack has yellow "LOADED" badge)
- * - Pack name + description below, plus interactive Film Pack Creator tab.
+ * In-memory cache holding the 3 base sample photographs (Coastal, Portrait, Café) and
+ * recently GPU-shader-graded previews per FilmPack so tapping across cartridges updates
+ * all 3 sample scenes instantaneously in real time.
+ */
+private object FilmSamplePreviewCache {
+    @Volatile
+    private var baseBitmaps: List<Bitmap>? = null
+
+    private val gradedLru = LruCache<String, List<Bitmap>>(8)
+
+    suspend fun getBaseSamples(context: Context): List<Bitmap> {
+        baseBitmaps?.let { existing ->
+            if (existing.size == 3 && existing.none { it.isRecycled }) return existing
+        }
+        return withContext(Dispatchers.IO) {
+            baseBitmaps?.let { existing ->
+                if (existing.size == 3 && existing.none { it.isRecycled }) return@withContext existing
+            }
+            val coast = decodeScaledResource(context, R.drawable.img_film_preview_base_1796841668368)
+            val portrait = decodeScaledAsset(context, SAMPLE_PORTRAIT_ASSET) ?: coast
+            val cafe = decodeScaledAsset(context, SAMPLE_CAFE_ASSET) ?: coast
+            val list = listOfNotNull(coast, portrait, cafe)
+            if (list.size == 3) {
+                baseBitmaps = list
+            }
+            list
+        }
+    }
+
+    fun getCachedGraded(packId: String): List<Bitmap>? {
+        val cached = gradedLru.get(packId) ?: return null
+        return if (cached.size == 3 && cached.none { it.isRecycled }) cached else null
+    }
+
+    suspend fun getOrRenderGraded(context: Context, pack: FilmPack): List<Bitmap> {
+        getCachedGraded(pack.id)?.let { return it }
+        val base = getBaseSamples(context)
+        if (base.isEmpty()) return emptyList()
+        val rendered = FilmShaderRenderer.renderBatchBitmaps(base, pack)
+        if (rendered.size == 3) {
+            gradedLru.put(pack.id, rendered)
+        }
+        return rendered
+    }
+
+    private fun decodeScaledResource(context: Context, resId: Int): Bitmap? {
+        return runCatching {
+            val decoded = BitmapFactory.decodeResource(context.resources, resId) ?: return null
+            scaleToSquare(decoded)
+        }.getOrNull()
+    }
+
+    private fun decodeScaledAsset(context: Context, assetName: String): Bitmap? {
+        return runCatching {
+            context.assets.open(assetName).use { stream ->
+                val decoded = BitmapFactory.decodeStream(stream) ?: return null
+                scaleToSquare(decoded)
+            }
+        }.getOrNull()
+    }
+
+    private fun scaleToSquare(source: Bitmap): Bitmap {
+        if (source.width == SAMPLE_PREVIEW_SIZE_PX && source.height == SAMPLE_PREVIEW_SIZE_PX) {
+            return source
+        }
+        return Bitmap.createScaledBitmap(source, SAMPLE_PREVIEW_SIZE_PX, SAMPLE_PREVIEW_SIZE_PX, true).also {
+            if (it !== source && !source.isRecycled) source.recycle()
+        }
+    }
+}
+
+/**
+ * Eight Shot-inspired Film Packs bottom sheet featuring:
+ * - Top horizontal Polaroid preview card swiping/tapping across 3 embedded sample photos
+ *   rendered live through the selected film pack's GPU shader (with yellow "LOADED" badge).
+ * - Centered film pack name & evocative description.
+ * - Horizontal LazyRow of RetCam's custom brand-colored sculpted film cartridges with crisp
+ *   white/amber highlight border on the selected roll.
+ * - Full-width "Load Film" / "Reload Film" button at the bottom, plus Film Pack Creator tab.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilmPackSheet(
+    visible: Boolean,
     filmPacks: List<FilmPack>,
     packPreviewModels: Map<String, String> = emptyMap(),
     selectedPackId: String,
     onSelectPack: (FilmPack) -> Unit,
+    onReloadPack: () -> Unit = {},
     onCreateCustomPack: (FilmPack) -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (!visible) return
+
+    // Fresh SheetState with skipPartiallyExpanded = true so pulling down never pauses halfway
+    // and ModalBottomSheet handles its own swipe-down physics directly without double-calling hide().
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var isProgrammaticDismiss by remember { mutableStateOf(false) }
+
+    fun animateDismiss(afterHide: (() -> Unit)? = null) {
+        if (isProgrammaticDismiss) return
+        isProgrammaticDismiss = true
+        scope.launch {
+            try {
+                sheetState.hide()
+            } finally {
+                onDismiss()
+                afterHide?.invoke()
+            }
+        }
+    }
+
     val colorScheme = MaterialTheme.colorScheme
     var activeTab by remember { mutableIntStateOf(0) }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var focusedPackId by remember(selectedPackId, filmPacks) {
         mutableStateOf(
             filmPacks.firstOrNull { it.id == selectedPackId }?.id
@@ -118,37 +232,49 @@ fun FilmPackSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!isProgrammaticDismiss) {
+                onDismiss()
+            }
+        },
         sheetState = sheetState,
         containerColor = colorScheme.background,
         contentColor = colorScheme.onBackground,
         dragHandle = {
+            // Generous full-width handle drag zone for effortless pull-down dismissal
             Box(
                 modifier = Modifier
-                    .padding(vertical = 12.dp)
-                    .size(width = 40.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.outline)
-            )
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 4.5.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.outline)
+                )
+            }
         }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(bottom = 20.dp)
         ) {
             // Centered "Film Packs" Header
             Text(
                 text = stringResource(R.string.film_sheet_title),
                 style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
                 color = colorScheme.onBackground,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 20.dp)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Segmented Tabs: Film Packs | Film Pack Creator
             Row(
@@ -181,31 +307,29 @@ fun FilmPackSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             if (activeTab == 0) {
-                FilmPacksCarouselContent(
+                FilmPacksEightShotContent(
                     filmPacks = filmPacks,
-                    packPreviewModels = packPreviewModels,
-                    selectedCategory = selectedCategory,
-                    onSelectCategory = { cat ->
-                        selectedCategory = cat
-                        val filtered = if (cat == null) filmPacks else filmPacks.filter { it.category == cat }
-                        if (filtered.none { it.id == focusedPackId }) {
-                            filtered.firstOrNull()?.let { focusedPackId = it.id }
-                        }
-                    },
                     loadedPackId = selectedPackId,
                     focusedPackId = focusedPackId,
                     onFocusPack = { focusedPackId = it.id },
                     onLoadPack = { pack ->
-                        onSelectPack(pack)
-                        onDismiss()
+                        animateDismiss {
+                            onSelectPack(pack)
+                        }
+                    },
+                    onReloadPack = {
+                        animateDismiss {
+                            onReloadPack()
+                        }
                     },
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
                 FilmPackCreatorContent(
                     onSaveAndLoad = { customPack ->
-                        onCreateCustomPack(customPack)
-                        onDismiss()
+                        animateDismiss {
+                            onCreateCustomPack(customPack)
+                        }
                     },
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -238,177 +362,158 @@ private fun SheetSegmentTab(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp, horizontal = 8.dp)
+                .padding(vertical = 9.dp, horizontal = 8.dp)
         )
     }
 }
 
 @Composable
-private fun FilmPacksCarouselContent(
+private fun FilmPacksEightShotContent(
     filmPacks: List<FilmPack>,
-    packPreviewModels: Map<String, String>,
-    selectedCategory: String?,
-    onSelectCategory: (String?) -> Unit,
     loadedPackId: String,
     focusedPackId: String,
     onFocusPack: (FilmPack) -> Unit,
     onLoadPack: (FilmPack) -> Unit,
+    onReloadPack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
-    val categories = remember(filmPacks) { filmPacks.map { it.category }.distinct() }
-    val visiblePacks = remember(filmPacks, selectedCategory) {
-        if (selectedCategory == null) filmPacks else filmPacks.filter { it.category == selectedCategory }
-    }
-    val focusedPack = visiblePacks.firstOrNull { it.id == focusedPackId }
-        ?: visiblePacks.firstOrNull()
+    val scope = rememberCoroutineScope()
+
+    val focusedPack = filmPacks.firstOrNull { it.id == focusedPackId }
+        ?: filmPacks.firstOrNull()
         ?: FilmPack.FallbackPlaceholder
     val isFocusedLoaded = focusedPack.id == loadedPackId
 
-    val carouselState = rememberLazyListState()
-    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = carouselState)
-    LaunchedEffect(selectedCategory, loadedPackId) {
-        val loadedIndex = visiblePacks.indexOfFirst { it.id == loadedPackId }
-        if (loadedIndex >= 0) {
-            carouselState.scrollToItem(loadedIndex)
+    val sampleLabels = listOf(
+        stringResource(R.string.sample_scene_coast),
+        stringResource(R.string.sample_scene_portrait),
+        stringResource(R.string.sample_scene_cafe)
+    )
+    val samplePagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val cartridgeRowState = rememberLazyListState()
+    val sheetContentScrollState = rememberScrollState()
+
+    // Base ungraded samples (instant fallback while first GPU pass runs) + live GPU-graded samples
+    var baseSamples by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var gradedSamples by remember {
+        mutableStateOf(FilmSamplePreviewCache.getCachedGraded(focusedPack.id).orEmpty())
+    }
+
+    LaunchedEffect(Unit) {
+        baseSamples = FilmSamplePreviewCache.getBaseSamples(context)
+    }
+
+    LaunchedEffect(focusedPack.id) {
+        val cached = FilmSamplePreviewCache.getCachedGraded(focusedPack.id)
+        if (cached != null) {
+            gradedSamples = cached
         } else {
-            carouselState.scrollToItem(0)
+            val rendered = FilmSamplePreviewCache.getOrRenderGraded(context, focusedPack)
+            if (rendered.isNotEmpty()) {
+                gradedSamples = rendered
+            }
         }
     }
+
+    // Keep the currently focused cartridge nicely scrolled into view
+    LaunchedEffect(focusedPack.id, filmPacks) {
+        val idx = filmPacks.indexOfFirst { it.id == focusedPack.id }
+        if (idx >= 0) {
+            cartridgeRowState.animateScrollToItem(index = (idx - 1).coerceAtLeast(0))
+        }
+    }
+
+    val displayedSamples = if (gradedSamples.size == 3) gradedSamples else baseSamples
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(sheetContentScrollState),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Horizontal category filter pills
-        if (categories.size > 1) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedCategory == null,
-                        onClick = { onSelectCategory(null) },
-                        label = {
-                            Text(
-                                text = "All (${filmPacks.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                lineHeight = 14.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = colorScheme.surface,
-                            labelColor = colorScheme.onSurfaceVariant,
-                            selectedContainerColor = colorScheme.onBackground,
-                            selectedLabelColor = colorScheme.background
-                        )
-                    )
-                }
-                items(categories) { category ->
-                    FilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { onSelectCategory(category) },
-                        label = {
-                            Text(
-                                text = category,
-                                style = MaterialTheme.typography.labelSmall,
-                                lineHeight = 14.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = colorScheme.surface,
-                            labelColor = colorScheme.onSurfaceVariant,
-                            selectedContainerColor = colorScheme.onBackground,
-                            selectedLabelColor = colorScheme.background
-                        )
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        // Horizontal carousel of Polaroid preview cards with smooth snap fling and breathing room
-        LazyRow(
-            state = carouselState,
-            flingBehavior = snapFlingBehavior,
-            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 1. Top Sample Preview: vertical 1×4 Photo Booth strip for Photo Booth, or horizontal Polaroid for regular films
+        Crossfade(
+            targetState = focusedPack.isPhotoBooth,
+            animationSpec = tween(durationMillis = 200),
+            label = "film_preview_mode_crossfade",
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("film_packs_carousel")
-        ) {
-            items(visiblePacks, key = { it.id }) { pack ->
-                val isLoaded = pack.id == loadedPackId
-                val isFocused = pack.id == focusedPack.id
-
-                CarouselPolaroidPreviewCard(
-                    pack = pack,
-                    previewModel = packPreviewModels[pack.id],
-                    isLoaded = isLoaded,
-                    isFocused = isFocused,
-                    onClick = {
-                        if (isFocused && !isLoaded) {
-                            onLoadPack(pack)
-                        } else {
-                            onFocusPack(pack)
+                .padding(horizontal = 22.dp)
+        ) { isPhotoBoothPack ->
+            if (isPhotoBoothPack) {
+                PhotoBoothStripSamplePreview(
+                    pack = focusedPack,
+                    sampleBitmaps = displayedSamples,
+                    isLoaded = isFocusedLoaded,
+                    onShuffleFrames = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                HorizontalPolaroidSamplePreview(
+                    pack = focusedPack,
+                    sampleBitmaps = displayedSamples,
+                    sampleLabels = sampleLabels,
+                    pagerState = samplePagerState,
+                    isLoaded = isFocusedLoaded,
+                    onSelectSample = { targetIndex ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch {
+                            samplePagerState.animateScrollToPage(targetIndex)
                         }
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Pack name + description below carousel
+        // 2. Centered Film Name, Category & Short Description
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = focusedPack.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 22.sp,
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp,
                     color = colorScheme.onBackground,
-                    maxLines = 2,
-                    softWrap = true,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Surface(
                     shape = CircleShape,
                     color = colorScheme.surface,
-                    modifier = Modifier.border(1.dp, colorScheme.outline, CircleShape)
+                    modifier = Modifier.border(1.dp, colorScheme.outline.copy(alpha = 0.7f), CircleShape)
                 ) {
                     Text(
                         text = focusedPack.category.uppercase(Locale.US),
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
+                        fontSize = 9.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.6.sp,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -416,199 +521,242 @@ private fun FilmPacksCarouselContent(
             Text(
                 text = describeFilmPack(focusedPack),
                 style = MaterialTheme.typography.bodyMedium,
-                lineHeight = 20.sp,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 6.dp)
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
 
-            Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-            if (!isFocusedLoaded) {
-                val ctaInteraction = remember { MutableInteractionSource() }
-                val ctaPressed by ctaInteraction.collectIsPressedAsState()
-                val ctaScale by animateFloatAsState(
-                    targetValue = if (ctaPressed) 0.96f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessHigh
-                    ),
-                    label = "load_pack_cta_scale"
+        // 3. Horizontal LazyRow of RetCam's Custom Brand-Colored Film Cartridges
+        LazyRow(
+            state = cartridgeRowState,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("film_packs_carousel")
+        ) {
+            itemsIndexed(filmPacks, key = { _, pack -> pack.id }) { _, pack ->
+                val isLoaded = pack.id == loadedPackId
+                val isSelected = pack.id == focusedPack.id
+
+                CartridgeSelectorItem(
+                    pack = pack,
+                    isLoaded = isLoaded,
+                    isSelected = isSelected,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onFocusPack(pack)
+                    }
                 )
-                Button(
-                    onClick = { onLoadPack(focusedPack) },
-                    interactionSource = ctaInteraction,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LoadedBadgeYellow,
-                        contentColor = CameraBodyDark
-                    ),
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth(0.80f)
-                        .height(48.dp)
-                        .graphicsLayer {
-                            scaleX = ctaScale
-                            scaleY = ctaScale
-                        }
-                        .testTag("load_film_pack_button")
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.load_pack_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 16.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = colorScheme.surface,
-                    modifier = Modifier.border(1.dp, palette.accentAmber.copy(alpha = 0.7f), RoundedCornerShape(50))
-                ) {
-                    Text(
-                        text = "CURRENTLY LOADED",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        letterSpacing = 1.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.accentAmber,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
-                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 4. Bottom Primary CTA: "Load Film" or "Reload Film"
+        val ctaInteraction = remember { MutableInteractionSource() }
+        val ctaPressed by ctaInteraction.collectIsPressedAsState()
+        val ctaScale by animateFloatAsState(
+            targetValue = if (ctaPressed) 0.96f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessHigh
+            ),
+            label = "load_film_cta_scale"
+        )
+
+        if (!isFocusedLoaded) {
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLoadPack(focusedPack)
+                },
+                interactionSource = ctaInteraction,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LoadedBadgeYellow,
+                    contentColor = CameraBodyDark
+                ),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .height(48.dp)
+                    .graphicsLayer {
+                        scaleX = ctaScale
+                        scaleY = ctaScale
+                    }
+                    .testTag("load_film_pack_button")
+            ) {
+                Text(
+                    text = "${stringResource(R.string.load_film_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            OutlinedButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onReloadPack()
+                },
+                interactionSource = ctaInteraction,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colorScheme.surface,
+                    contentColor = palette.accentAmber
+                ),
+                border = BorderStroke(1.5.dp, LoadedBadgeYellow.copy(alpha = 0.85f)),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .height(48.dp)
+                    .graphicsLayer {
+                        scaleX = ctaScale
+                        scaleY = ctaScale
+                    }
+                    .testTag("reload_film_pack_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${stringResource(R.string.reload_film_cta)} · ${focusedPack.defaultShotCount}/${focusedPack.defaultShotCount}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CarouselPolaroidPreviewCard(
+private fun HorizontalPolaroidSamplePreview(
     pack: FilmPack,
-    previewModel: String?,
+    sampleBitmaps: List<Bitmap>,
+    sampleLabels: List<String>,
+    pagerState: androidx.compose.foundation.pager.PagerState,
     isLoaded: Boolean,
-    isFocused: Boolean,
-    onClick: () -> Unit
+    onSelectSample: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = when {
-            isPressed -> 0.93f
-            isFocused -> 1f
-            else -> 0.955f
-        },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "carousel_card_scale"
-    )
-    val cardElevation by animateDpAsState(
-        targetValue = when {
-            isPressed -> 4.dp
-            isFocused -> 14.dp
-            else -> 6.dp
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "carousel_card_elevation"
-    )
-    val borderColor = when {
-        isLoaded -> LoadedBadgeYellow
-        isFocused -> PolaroidPaper.copy(alpha = 0.78f)
-        else -> Color(0xFFDAD5CA)
-    }
+    val borderColor = if (isLoaded) LoadedBadgeYellow else Color(0xFFDAD5CA)
 
     Box(
-        modifier = Modifier
-            .width(176.dp)
-            .aspectRatio(POLAROID_ASPECT_RATIO)
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-            }
-            .shadow(elevation = cardElevation, shape = RoundedCornerShape(6.dp))
-            .clip(RoundedCornerShape(6.dp))
+        modifier = modifier
+            .shadow(
+                elevation = 14.dp,
+                shape = RoundedCornerShape(8.dp),
+                ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.55f)
+            )
+            .clip(RoundedCornerShape(8.dp))
             .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
             .border(
-                width = if (isLoaded || isFocused) 2.dp else 1.dp,
+                width = if (isLoaded) 2.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(6.dp)
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
+                shape = RoundedCornerShape(8.dp)
             )
             .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
-            .testTag("film_pack_item_${pack.id}")
+            .testTag("film_sample_preview_card")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 1:1 preview window rendering the locally cached/embedded film sample with smooth crossfade
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Horizontal Polaroid sample viewport (swipe or tap between all 3 GPU-rendered scenes)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(2.dp))
+                    .aspectRatio(1.38f)
+                    .clip(RoundedCornerShape(3.dp))
                     .background(buildPackPreviewBrush(pack))
             ) {
-                if (!previewModel.isNullOrBlank()) {
-                    val imageData: Any = if (previewModel.startsWith("/")) {
-                        File(previewModel)
-                    } else {
-                        previewModel
-                    }
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(imageData)
-                            .crossfade(280)
-                            .memoryCacheKey("film_preview_${pack.id}")
-                            .build(),
-                        contentDescription = "${pack.name} film look preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    // Subtle instant placeholder while the local preview finishes caching on first launch
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (pack.isPhotoBooth) {
-                            val stripW = size.width * 0.42f
-                            val stripH = size.height * 0.88f
-                            val left = (size.width - stripW) / 2f
-                            val top = (size.height - stripH) / 2f
-                            drawRect(
-                                color = PolaroidPaper,
-                                topLeft = Offset(left, top),
-                                size = Size(stripW, stripH)
-                            )
-                            val pad = stripW * 0.11f
-                            val frameW = stripW - pad * 2f
-                            val frameH = (stripH - pad * 6.5f) / 4f
-                            for (i in 0 until 4) {
-                                val fy = top + pad + i * (frameH + pad * 0.8f)
-                                drawRect(
-                                    color = Color(0xFF2B2825).copy(alpha = 0.85f - i * 0.08f),
-                                    topLeft = Offset(left + pad, fy),
-                                    size = Size(frameW, frameH)
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("film_sample_preview_pager")
+                ) { pageIndex ->
+                    val bitmap = sampleBitmaps.getOrNull(pageIndex)
+                    val sampleLabel = sampleLabels.getOrElse(pageIndex) { "Sample ${pageIndex + 1}" }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                onSelectSample((pageIndex + 1) % 3)
+                            }
+                    ) {
+                        Crossfade(
+                            targetState = bitmap,
+                            animationSpec = tween(durationMillis = 170),
+                            label = "sample_shader_crossfade_$pageIndex"
+                        ) { currentBitmap ->
+                            if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                Image(
+                                    bitmap = currentBitmap.asImageBitmap(),
+                                    contentDescription = "${pack.name} preview on $sampleLabel scene",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(buildPackPreviewBrush(pack))
                                 )
                             }
-                        } else {
-                            val center = Offset(size.width * 0.68f, size.height * 0.32f)
-                            drawCircle(
-                                color = PolaroidPaper.copy(alpha = 0.45f),
-                                radius = size.minDimension * 0.14f,
-                                center = center
-                            )
                         }
                     }
                 }
 
-                // Crisp yellow "LOADED" pill badge anchored cleanly inside top-right corner
+                // Subtle top-left scene counter / Photo Booth format badge
+                val activeLabel = sampleLabels.getOrElse(pagerState.currentPage) { "" }.uppercase(Locale.US)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = if (pack.isPhotoBooth) {
+                            "1×4 STRIP · $activeLabel"
+                        } else {
+                            "0${pagerState.currentPage + 1}/03 · $activeLabel"
+                        },
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 8.5.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp,
+                        color = PolaroidPaper,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
+                    )
+                }
+
+                // Crisp yellow "LOADED" pill badge in top-right when viewing the active film pack
                 if (isLoaded) {
                     Surface(
                         shape = CircleShape,
@@ -630,43 +778,391 @@ private fun CarouselPolaroidPreviewCard(
                             color = CameraBodyDark,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
                         )
                     }
                 }
             }
 
-            // Classic Polaroid chin with film pack title
-            Box(
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Classic Polaroid bottom chin: film signature on left, 3 tappable scene pills on right
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(top = 4.dp),
-                contentAlignment = Alignment.CenterStart
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = pack.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 17.sp,
-                        color = HandwritingInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = pack.category.uppercase(Locale.US),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 8.5.sp,
-                        lineHeight = 11.sp,
-                        letterSpacing = 0.5.sp,
-                        color = PaperMutedInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Text(
+                    text = pack.name.uppercase(Locale.US),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp,
+                    color = HandwritingInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    sampleLabels.forEachIndexed { idx, label ->
+                        val active = pagerState.currentPage == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) HandwritingInk else PaperMutedInk.copy(alpha = 0.16f)
+                                )
+                                .clickable { onSelectSample(idx) }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("sample_scene_chip_$idx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label.uppercase(Locale.US),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                letterSpacing = 0.5.sp,
+                                color = if (active) PolaroidPaper else PaperMutedInk,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * Vertical 1×4 Photo Booth strip preview card shown when [FilmPack.isPhotoBooth] is selected.
+ * Matches the vertical footprint of [HorizontalPolaroidSamplePreview] so switching rolls never
+ * causes sheet height jumps, while prominently showcasing 4 stacked mini sample frames inside
+ * a crisp white photo-booth strip border.
+ */
+@Composable
+private fun PhotoBoothStripSamplePreview(
+    pack: FilmPack,
+    sampleBitmaps: List<Bitmap>,
+    isLoaded: Boolean,
+    onShuffleFrames: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    var frameOffset by remember(pack.id) { mutableIntStateOf(0) }
+
+    val stageBrush = if (palette.isDark) {
+        Brush.verticalGradient(
+            listOf(Color(0xFF1A1B1F), Color(0xFF121316))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(Color(0xFFEBE6DD), Color(0xFFDFD9CE))
+        )
+    }
+    val stageBorderColor = when {
+        isLoaded -> LoadedBadgeYellow
+        palette.isDark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Black.copy(alpha = 0.08f)
+    }
+
+    // 4-frame sequence cycling cleanly across all 3 embedded sample scenes
+    val frameOrder = remember(frameOffset) {
+        listOf(
+            (frameOffset + 1) % 3, // Portrait
+            (frameOffset + 2) % 3, // Café
+            (frameOffset + 0) % 3, // Coastal
+            (frameOffset + 1) % 3  // Close-up alternate frame
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1.22f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(stageBrush)
+            .border(
+                width = if (isLoaded) 2.dp else 1.dp,
+                color = stageBorderColor,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                frameOffset = (frameOffset + 1) % 3
+                onShuffleFrames()
+            }
+            .testTag("photo_booth_strip_preview_card")
+    ) {
+        // Top-left 1×4 format pill
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.56f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+        ) {
+            Text(
+                text = "1×4 STRIP",
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                color = PolaroidPaper,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
+            )
+        }
+
+        // Top-right yellow "LOADED" badge when Photo Booth is the active pack
+        if (isLoaded) {
+            Surface(
+                shape = CircleShape,
+                color = LoadedBadgeYellow,
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .border(0.75.dp, CameraBodyDark.copy(alpha = 0.22f), CircleShape)
+                    .testTag("loaded_pack_badge")
+            ) {
+                Text(
+                    text = stringResource(R.string.loaded_badge),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    letterSpacing = 0.9.sp,
+                    color = CameraBodyDark,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
+                )
+            }
+        }
+
+        // Centered tactile vertical 1×4 Photo Booth strip with crisp white border
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .padding(vertical = 10.dp)
+                .aspectRatio(0.35f, matchHeightConstraintsFirst = true)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = RoundedCornerShape(4.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.50f),
+                    spotColor = Color.Black.copy(alpha = 0.60f)
+                )
+                .clip(RoundedCornerShape(4.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), PolaroidPaper)))
+                .border(
+                    width = 0.75.dp,
+                    color = Color(0xFFDAD5CA),
+                    shape = RoundedCornerShape(4.dp)
+                )
+                .padding(start = 5.dp, end = 5.dp, top = 5.dp, bottom = 5.dp)
+                .testTag("photo_booth_strip_frame_column")
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.5.dp)
+                ) {
+                    frameOrder.forEachIndexed { slotIndex, sampleIndex ->
+                        val bitmap = sampleBitmaps.getOrNull(sampleIndex)
+                        val isAlternateCrop = slotIndex == 3
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(buildPackPreviewBrush(pack))
+                                .border(
+                                    width = 0.5.dp,
+                                    color = Color.Black.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(1.5.dp)
+                                )
+                        ) {
+                            Crossfade(
+                                targetState = bitmap,
+                                animationSpec = tween(durationMillis = 170),
+                                label = "booth_strip_frame_$slotIndex"
+                            ) { currentBitmap ->
+                                if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                    Image(
+                                        bitmap = currentBitmap.asImageBitmap(),
+                                        contentDescription = "${pack.name} strip frame ${slotIndex + 1} of 4",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                if (isAlternateCrop) {
+                                                    scaleX = -1.16f
+                                                    scaleY = 1.16f
+                                                }
+                                            }
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(buildPackPreviewBrush(pack))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Subtle classic strip stamp in the bottom white chin
+                Text(
+                    text = "RETCAM · 4X",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 6.5.sp,
+                    lineHeight = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = HandwritingInk.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Subtle interactive hint in bottom-right corner of the studio stage
+        Text(
+            text = "4 SHOTS · TAP TO CYCLE",
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 8.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.6.sp,
+            color = if (palette.isDark) Color.White.copy(alpha = 0.44f) else Color.Black.copy(alpha = 0.44f),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun CartridgeSelectorItem(
+    pack: FilmPack,
+    isLoaded: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val itemScale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.92f
+            isSelected -> 1.03f
+            else -> 0.95f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "cartridge_item_scale"
+    )
+    val itemElevation by animateDpAsState(
+        targetValue = if (isSelected) 10.dp else 2.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "cartridge_item_elevation"
+    )
+
+    val highlightBorderColor = when {
+        isSelected && isLoaded -> LoadedBadgeYellow
+        isSelected -> if (palette.isDark) Color.White else colorScheme.onBackground
+        isLoaded -> LoadedBadgeYellow.copy(alpha = 0.55f)
+        else -> colorScheme.outline.copy(alpha = 0.42f)
+    }
+    val borderWidth = when {
+        isSelected -> 2.dp
+        isLoaded -> 1.25.dp
+        else -> 1.dp
+    }
+
+    Column(
+        modifier = Modifier
+            .width(92.dp)
+            .graphicsLayer {
+                scaleX = itemScale
+                scaleY = itemScale
+            }
+            .shadow(
+                elevation = itemElevation,
+                shape = RoundedCornerShape(14.dp),
+                ambientColor = Color.Black.copy(alpha = 0.4f),
+                spotColor = Color.Black.copy(alpha = 0.45f)
+            )
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isSelected) {
+                    colorScheme.surfaceVariant
+                } else {
+                    colorScheme.surface
+                }
+            )
+            .border(
+                width = borderWidth,
+                color = highlightBorderColor,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .testTag("film_pack_item_${pack.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FilmPackCartridgePreview(
+            pack = pack,
+            isLoaded = isLoaded
+        )
+        Text(
+            text = if (pack.isPhotoBooth) "Photo Booth" else pack.name,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = if (isSelected) colorScheme.onBackground else colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

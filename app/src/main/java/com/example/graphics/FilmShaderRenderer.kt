@@ -64,6 +64,159 @@ object FilmShaderRenderer {
         }
     }
 
+    /**
+     * Renders a batch of same-sized preview bitmaps through [FilmShaderSource.FRAGMENT_SHADER_2D]
+     * using a single shared EGL context & shader program so switching film packs updates all 3
+     * sample previews in ~15-25ms.
+     */
+    suspend fun renderBatchBitmaps(
+        sources: List<Bitmap>,
+        pack: FilmPack
+    ): List<Bitmap> = withContext(Dispatchers.Default) {
+        if (sources.isEmpty()) return@withContext emptyList()
+        synchronized(eglLock) {
+            runCatching {
+                renderBatchWithEgl(sources, pack)
+            }.onFailure { error ->
+                Log.e(TAG, "Batch EGL render failed; returning ungraded copies", error)
+            }.getOrElse {
+                sources.map { it.copy(Bitmap.Config.ARGB_8888, false) }
+            }
+        }
+    }
+
+    private fun renderBatchWithEgl(
+        sources: List<Bitmap>,
+        pack: FilmPack
+    ): List<Bitmap> {
+        val width = sources.first().width
+        val height = sources.first().height
+        if (sources.any { it.width != width || it.height != height }) {
+            return sources.map { renderWithEgl(it, pack, false, ProSettings.Default) }
+        }
+
+        var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+        var context: EGLContext = EGL14.EGL_NO_CONTEXT
+        var surface: EGLSurface = EGL14.EGL_NO_SURFACE
+        var program = 0
+        val textures = IntArray(1)
+
+        try {
+            display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            check(display != EGL14.EGL_NO_DISPLAY) { "Unable to get EGL14 display" }
+
+            val version = IntArray(2)
+            check(EGL14.eglInitialize(display, version, 0, version, 1)) { "Unable to initialize EGL14" }
+
+            val configAttribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_STENCIL_SIZE, 0,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            check(
+                EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) &&
+                    numConfigs[0] > 0 && configs[0] != null
+            ) { "Unable to find RGB8888 EGLConfig" }
+
+            val contextAttribs = intArrayOf(
+                EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+                EGL14.EGL_NONE
+            )
+            context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+            check(context != EGL14.EGL_NO_CONTEXT) { "Unable to create EGLContext" }
+
+            val surfaceAttribs = intArrayOf(
+                EGL14.EGL_WIDTH, width,
+                EGL14.EGL_HEIGHT, height,
+                EGL14.EGL_NONE
+            )
+            surface = EGL14.eglCreatePbufferSurface(display, configs[0], surfaceAttribs, 0)
+            check(surface != EGL14.EGL_NO_SURFACE) { "Unable to create EGL PBuffer surface" }
+            check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent failed" }
+
+            program = createProgram(FilmShaderSource.VERTEX_SHADER, FilmShaderSource.FRAGMENT_SHADER_2D)
+            GLES20.glUseProgram(program)
+
+            GLES20.glGenTextures(1, textures, 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+            GLES20.glViewport(0, 0, width, height)
+
+            val vertexBuffer = createFloatBuffer(QUAD_VERTICES)
+            val texBuffer = createFloatBuffer(QUAD_TEX_COORDS)
+            val posHandle = GLES20.glGetAttribLocation(program, "aPosition")
+            val texHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
+            GLES20.glEnableVertexAttribArray(posHandle)
+            GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
+            GLES20.glEnableVertexAttribArray(texHandle)
+            GLES20.glVertexAttribPointer(texHandle, 2, GLES20.GL_FLOAT, false, 0, texBuffer)
+
+            val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, identity, 0)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uCropScale"), 1f, 1f)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexelSize"), 1f / width, 1f / height)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFocusLoupeZoom"), 1f)
+
+            bindFilmPackUniforms(program, pack)
+            bindProModeUniforms(
+                program = program,
+                proEnabled = false,
+                settings = ProSettings.Default,
+                lutSize = 0f,
+                includeLiveAssists = false
+            )
+
+            val timeLoc = GLES20.glGetUniformLocation(program, "uTime")
+            val pixelBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val outputs = ArrayList<Bitmap>(sources.size)
+
+            sources.forEachIndexed { idx, src ->
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, src, 0)
+                GLES20.glUniform1f(timeLoc, (idx + 1) * 1.37f)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                GLES20.glFinish()
+
+                pixelBuffer.rewind()
+                GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuffer)
+                pixelBuffer.rewind()
+
+                val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                output.copyPixelsFromBuffer(pixelBuffer)
+                outputs += output
+            }
+
+            return outputs
+        } finally {
+            if (textures[0] != 0) GLES20.glDeleteTextures(1, textures, 0)
+            if (program != 0) GLES20.glDeleteProgram(program)
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(
+                    display,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT
+                )
+                if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+                if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+                EGL14.eglReleaseThread()
+            }
+        }
+    }
+
     private fun renderWithEgl(
         source: Bitmap,
         pack: FilmPack,

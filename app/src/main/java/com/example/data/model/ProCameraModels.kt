@@ -203,6 +203,18 @@ data class ProSettings(
         get() = !isoAuto || !shutterAuto
 
     /**
+     * True only when at least one hardware Camera2Interop control (ISO, Shutter, EV, MF, or Kelvin WB)
+     * has been manually customized away from Auto. Used to avoid unnecessary Camera2 session updates
+     * when toggling Pro Mode ON/OFF with default Auto settings.
+     */
+    val hasAnyManualCamera2Override: Boolean
+        get() = !isoAuto ||
+            !shutterAuto ||
+            (!evAuto && kotlin.math.abs(evCompensationStops) > 0.01f) ||
+            focusMode == ProFocusMode.MF ||
+            !wbAuto
+
+    /**
      * Strictly clamps all manual sensor parameters to the active device's supported
      * CameraCharacteristics ranges and normalizes unused legacy options so Camera2Interop
      * never receives out-of-range or unsupported values.

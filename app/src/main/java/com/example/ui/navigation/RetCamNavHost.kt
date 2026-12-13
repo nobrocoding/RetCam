@@ -1,17 +1,23 @@
 package com.example.ui.navigation
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.example.RetCamContainer
 import com.example.ui.camera.CameraScreen
 import com.example.ui.camera.CameraViewModel
@@ -30,8 +36,6 @@ object RetCamRoutes {
 
 @Composable
 fun RetCamNavHost(container: RetCamContainer) {
-    val navController = rememberNavController()
-
     val cameraViewModel: CameraViewModel = viewModel(
         factory = CameraViewModel.Factory(
             filmPackRepository = container.filmPackRepository,
@@ -48,49 +52,70 @@ fun RetCamNavHost(container: RetCamContainer) {
         )
     )
 
-    NavHost(
-        navController = navController,
-        startDestination = RetCamRoutes.ROUTE_CAMERA
-    ) {
-        composable(RetCamRoutes.ROUTE_CAMERA) {
-            CameraScreen(
-                viewModel = cameraViewModel,
-                onOpenGallery = {
-                    navController.navigate(RetCamRoutes.ROUTE_GALLERY) {
-                        launchSingleTop = true
-                    }
-                }
-            )
-        }
+    var isGalleryOpen by rememberSaveable { mutableStateOf(false) }
+    var selectedPrintId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lastViewedPrintId by remember { mutableStateOf<Long?>(null) }
+    if (selectedPrintId != null) {
+        lastViewedPrintId = selectedPrintId
+    }
 
-        composable(
-            route = RetCamRoutes.ROUTE_GALLERY,
-            enterTransition = {
-                slideInVertically(animationSpec = tween(260)) { it / 4 } + fadeIn(tween(220))
-            },
-            popExitTransition = {
-                slideOutVertically(animationSpec = tween(220)) { it / 2 } + fadeOut(tween(180))
-            }
+    // Keep CameraScreen mounted persistently underneath Gallery so pull-down
+    // gestures reveal the live viewfinder cleanly instead of a blank screen.
+    Box(modifier = Modifier.fillMaxSize()) {
+        CameraScreen(
+            viewModel = cameraViewModel,
+            isGalleryOpen = isGalleryOpen,
+            onOpenGallery = { isGalleryOpen = true }
+        )
+
+        AnimatedVisibility(
+            visible = isGalleryOpen,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                initialOffsetY = { it }
+            ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                targetOffsetY = { it }
+            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+            modifier = Modifier.fillMaxSize()
         ) {
+            // Declared before GalleryScreen so GalleryScreen's Recycle Bin BackHandler takes priority
+            BackHandler(enabled = isGalleryOpen && selectedPrintId == null) {
+                isGalleryOpen = false
+            }
             GalleryScreen(
                 viewModel = galleryViewModel,
-                onBack = { navController.popBackStack() },
-                onOpenPrint = { printId ->
-                    navController.navigate(RetCamRoutes.printDetailRoute(printId))
-                }
+                onBack = { isGalleryOpen = false },
+                onOpenPrint = { printId -> selectedPrintId = printId }
             )
         }
 
-        composable(
-            route = RetCamRoutes.ROUTE_PRINT_DETAIL,
-            arguments = listOf(navArgument(RetCamRoutes.ARG_PRINT_ID) { type = NavType.LongType })
-        ) { backStackEntry ->
-            val printId = backStackEntry.arguments?.getLong(RetCamRoutes.ARG_PRINT_ID) ?: return@composable
-            PrintDetailScreen(
-                printId = printId,
-                viewModel = galleryViewModel,
-                onBack = { navController.popBackStack() }
-            )
+        AnimatedVisibility(
+            visible = selectedPrintId != null,
+            enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 10 }
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 170)) +
+                slideOutVertically(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 10 }
+                ),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            BackHandler(enabled = selectedPrintId != null) {
+                selectedPrintId = null
+            }
+            val printIdToRender = selectedPrintId ?: lastViewedPrintId
+            if (printIdToRender != null) {
+                PrintDetailScreen(
+                    printId = printIdToRender,
+                    viewModel = galleryViewModel,
+                    onBack = { selectedPrintId = null }
+                )
+            }
         }
     }
 }

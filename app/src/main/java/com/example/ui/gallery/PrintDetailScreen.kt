@@ -143,6 +143,13 @@ fun PrintDetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.settingsBackground)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent()
+                    }
+                }
+            }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Top 4-color rainbow stripe matching Gallery & Camera

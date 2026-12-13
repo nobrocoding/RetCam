@@ -33,10 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +77,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PureWhite
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -589,6 +593,7 @@ private fun applyNormalizedControlValue(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProToolsBottomSheet(
+    visible: Boolean,
     settings: ProSettings,
     capabilities: CameraHardwareCapabilities,
     selectedTab: ProControlTab,
@@ -606,21 +611,66 @@ fun ProToolsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var shouldComposeSheet by remember { mutableStateOf(visible) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isDismissing = false
+            shouldComposeSheet = true
+        } else if (shouldComposeSheet) {
+            try {
+                sheetState.hide()
+            } finally {
+                if (!visible) {
+                    shouldComposeSheet = false
+                    isDismissing = false
+                }
+            }
+        }
+    }
+
+    if (!shouldComposeSheet) return
+
+    fun animateDismiss() {
+        if (isDismissing) return
+        isDismissing = true
+        scope.launch {
+            try {
+                sheetState.hide()
+            } finally {
+                shouldComposeSheet = false
+                isDismissing = false
+                onDismiss()
+            }
+        }
+    }
+
     val colorScheme = MaterialTheme.colorScheme
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            shouldComposeSheet = false
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = colorScheme.background,
         contentColor = colorScheme.onBackground,
         dragHandle = {
             Box(
                 modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .size(width = 38.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
-            )
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                )
+            }
         }
     ) {
         Column(
@@ -649,7 +699,7 @@ fun ProToolsBottomSheet(
                 hasPresetC1 = hasPresetC1,
                 hasPresetC2 = hasPresetC2,
                 onSelectTab = onSelectTab,
-                onToggleExpanded = onDismiss,
+                onToggleExpanded = ::animateDismiss,
                 onUpdateSettings = onUpdateSettings,
                 onMfDraggingChanged = onMfDraggingChanged,
                 onSelectPhysicalLens = onSelectPhysicalLens,

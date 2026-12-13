@@ -89,7 +89,7 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
         focusLoupeActive: Boolean
     ) {
         renderer.updateProState(enabled, settings, focusLoupeActive)
-        if (renderer.hasLatchedFrame()) {
+        if (renderer.hasLatchedFrame() && (!settings.wbAuto || focusLoupeActive)) {
             requestRender()
         }
     }

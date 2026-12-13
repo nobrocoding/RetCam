@@ -84,6 +84,44 @@ class CameraController(private val context: Context) {
     @Volatile
     private var preferredFpsRange: Range<Int>? = null
 
+    @Volatile
+    private var hasAppliedManualCamera2Overrides: Boolean = false
+
+    @Volatile
+    private var lastAppliedCamera2Key: Camera2ManualKey? = null
+
+    private data class Camera2ManualKey(
+        val isoAuto: Boolean,
+        val isoValue: Int,
+        val shutterAuto: Boolean,
+        val shutterSpeedNs: Long,
+        val evAuto: Boolean,
+        val evStopsTenths: Int,
+        val isManualFocus: Boolean,
+        val mfThousandths: Int,
+        val wbAuto: Boolean,
+        val wbKelvin: Int
+    ) {
+        companion object {
+            fun from(s: ProSettings): Camera2ManualKey = Camera2ManualKey(
+                isoAuto = s.isoAuto,
+                isoValue = if (s.isoAuto) 0 else s.isoValue,
+                shutterAuto = s.shutterAuto,
+                shutterSpeedNs = if (s.shutterAuto) 0L else s.shutterSpeedNs,
+                evAuto = s.evAuto,
+                evStopsTenths = if (s.evAuto) 0 else (s.evCompensationStops * 10f).toInt(),
+                isManualFocus = s.focusMode == com.example.data.model.ProFocusMode.MF,
+                mfThousandths = if (s.focusMode == com.example.data.model.ProFocusMode.MF) {
+                    (s.manualFocusNormalized * 1000f).toInt()
+                } else {
+                    0
+                },
+                wbAuto = s.wbAuto,
+                wbKelvin = if (s.wbAuto) 0 else s.wbKelvin
+            )
+        }
+    }
+
     fun setHistogramEnabled(enabled: Boolean) {
         histogramEnabled = enabled
     }
@@ -119,6 +157,9 @@ class CameraController(private val context: Context) {
                 imageAnalysis = null
                 boundCamera = null
                 imageCapture = null
+                manualExposureActive = false
+                hasAppliedManualCamera2Overrides = false
+                lastAppliedCamera2Key = null
                 ProCamera2Helper.clearEvCache()
                 provider.unbindAll()
 
@@ -342,18 +383,50 @@ class CameraController(private val context: Context) {
         val camera = boundCamera ?: return
         val caps = latestCapabilities
         val fps = preferredFpsRange
+
+        // Fast-path: when toggling Pro Mode ON/OFF with no manual Camera2 overrides active,
+        // skip Camera2Interop IPC completely so toggling PRO is instant with zero camera stutter.
         if (!proModeEnabled) {
+            if (!hasAppliedManualCamera2Overrides) {
+                manualExposureActive = false
+                return
+            }
             manualExposureActive = false
+            hasAppliedManualCamera2Overrides = false
+            lastAppliedCamera2Key = null
             ProCamera2Helper.resetToAuto(camera, preferredFpsRange = fps)
-        } else {
-            manualExposureActive = settings.hasManualExposure && caps.supportsManualSensor
-            ProCamera2Helper.applyProSettings(
-                camera = camera,
-                settings = settings,
-                capabilities = caps,
-                preferredFpsRange = fps
-            )
+            imageCapture?.flashMode = effectiveHardwareFlashMode(desiredFlashMode)
+            return
         }
+
+        val clamped = settings.clampedTo(caps)
+        if (!clamped.hasAnyManualCamera2Override) {
+            if (!hasAppliedManualCamera2Overrides) {
+                manualExposureActive = false
+                return
+            }
+            manualExposureActive = false
+            hasAppliedManualCamera2Overrides = false
+            lastAppliedCamera2Key = null
+            ProCamera2Helper.resetToAuto(camera, preferredFpsRange = fps)
+            imageCapture?.flashMode = effectiveHardwareFlashMode(desiredFlashMode)
+            return
+        }
+
+        val key = Camera2ManualKey.from(clamped)
+        if (hasAppliedManualCamera2Overrides && key == lastAppliedCamera2Key) {
+            return
+        }
+
+        manualExposureActive = clamped.hasManualExposure && caps.supportsManualSensor
+        ProCamera2Helper.applyProSettings(
+            camera = camera,
+            settings = clamped,
+            capabilities = caps,
+            preferredFpsRange = fps
+        )
+        hasAppliedManualCamera2Overrides = true
+        lastAppliedCamera2Key = key
         // Sync ImageCapture hardware flash mode so AE precapture never deadlocks under CONTROL_AE_MODE_OFF
         imageCapture?.flashMode = effectiveHardwareFlashMode(desiredFlashMode)
     }
@@ -526,6 +599,8 @@ class CameraController(private val context: Context) {
         bindGeneration.incrementAndGet()
         histogramEnabled = false
         manualExposureActive = false
+        hasAppliedManualCamera2Overrides = false
+        lastAppliedCamera2Key = null
         preferredFpsRange = null
         ProCamera2Helper.clearEvCache()
         previewUseCase?.setSurfaceProvider(null)

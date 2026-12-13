@@ -29,11 +29,15 @@ class SpiritLevelSensor(
 
     private var smoothedPitch = 0f
     private var smoothedRoll = 0f
+    private var lastEmittedPitch = Float.NaN
+    private var lastEmittedRoll = Float.NaN
     private var initialized = false
     private var lastDispatchMs = 0L
 
     fun start() {
         initialized = false
+        lastEmittedPitch = Float.NaN
+        lastEmittedRoll = Float.NaN
         val sm = sensorManager ?: return
         val sensor = rotationSensor ?: accelSensor ?: return
         sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
@@ -45,7 +49,7 @@ class SpiritLevelSensor(
 
     override fun onSensorChanged(event: SensorEvent) {
         val nowMs = System.currentTimeMillis()
-        if (nowMs - lastDispatchMs < 33L) return // ~30 Hz UI cadence
+        if (nowMs - lastDispatchMs < 40L) return // ~25 Hz max UI cadence
 
         var rawPitchDeg = 0f
         var rawRollDeg = 0f
@@ -88,11 +92,22 @@ class SpiritLevelSensor(
             smoothedRoll += alpha * (rawRollDeg - smoothedRoll)
         }
 
+        val clampedPitch = smoothedPitch.coerceIn(-45f, 45f)
+        val clampedRoll = smoothedRoll.coerceIn(-45f, 45f)
+        if (!lastEmittedPitch.isNaN() &&
+            kotlin.math.abs(clampedPitch - lastEmittedPitch) < 0.35f &&
+            kotlin.math.abs(clampedRoll - lastEmittedRoll) < 0.35f
+        ) {
+            return
+        }
+
         lastDispatchMs = nowMs
+        lastEmittedPitch = clampedPitch
+        lastEmittedRoll = clampedRoll
         onOrientationChanged(
             LevelOrientation(
-                pitchDegrees = smoothedPitch.coerceIn(-45f, 45f),
-                rollDegrees = smoothedRoll.coerceIn(-45f, 45f)
+                pitchDegrees = clampedPitch,
+                rollDegrees = clampedRoll
             )
         )
     }

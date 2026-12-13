@@ -22,7 +22,9 @@ data class FilmPack(
     val isMonochrome: Boolean = false,
     val doubleVisionOffset: Float = 0f,
     val vhsScanlines: Float = 0f,
-    val directFlashFalloff: Float = 0f
+    val directFlashFalloff: Float = 0f,
+    val cartridgeColorHex: String = "#2A2A2D",
+    val cartridgeAccentHex: String = "#E87A3E"
 ) {
     val isPhotoBooth: Boolean
         get() = id == PHOTO_BOOTH_PACK_ID
@@ -41,7 +43,9 @@ data class FilmPack(
         val FallbackPlaceholder = FilmPack(
             id = "kodak_funsaver",
             name = "Fun 800",
-            category = "Disposable 35mm"
+            category = "Disposable 35mm",
+            cartridgeColorHex = "#FFB800",
+            cartridgeAccentHex = "#E52521"
         )
     }
 }

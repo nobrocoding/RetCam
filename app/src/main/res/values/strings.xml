@@ -65,6 +65,11 @@
     <string name="film_tab_creator">Film Pack Creator</string>
     <string name="loaded_badge">LOADED</string>
     <string name="load_pack_cta">Load Pack</string>
+    <string name="load_film_cta">Load Film</string>
+    <string name="reload_film_cta">Reload Film</string>
+    <string name="sample_scene_coast">Coastal</string>
+    <string name="sample_scene_portrait">Portrait</string>
+    <string name="sample_scene_cafe">Café</string>
     <string name="flip_to_write_hint">Tap print to write a secret note</string>
     <string name="flip_to_front_hint">Tap print to view photo</string>
     <string name="settings_title">Settings</string>

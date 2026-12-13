@@ -3,6 +3,7 @@ package com.example.ui.gallery
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -66,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,6 +90,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -142,6 +145,7 @@ fun GalleryScreen(
     val coroutineScope = rememberCoroutineScope()
     val dismissThresholdPx = with(LocalDensity.current) { 104.dp.toPx() }
     val pullOffset = remember { Animatable(0f) }
+    var containerHeightPx by remember { mutableFloatStateOf(1600f) }
     var isDismissed by remember { mutableStateOf(false) }
     var crossedThresholdHaptic by remember { mutableStateOf(false) }
     val latestOnBack by rememberUpdatedState(onBack)
@@ -162,9 +166,10 @@ fun GalleryScreen(
             isDismissed = true
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             coroutineScope.launch {
+                val exitTargetPx = containerHeightPx.coerceAtLeast(dismissThresholdPx * 4f)
                 pullOffset.animateTo(
-                    targetValue = (pullOffset.value + 160f).coerceAtLeast(dismissThresholdPx * 2.2f),
-                    animationSpec = tween(durationMillis = 150)
+                    targetValue = exitTargetPx,
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
                 )
                 latestOnBack()
             }
@@ -245,12 +250,18 @@ fun GalleryScreen(
         )
     }
 
-    val pullProgress = (pullOffset.value / (dismissThresholdPx * 2.6f)).coerceIn(0f, 1f)
+    val pullProgress = (pullOffset.value / (containerHeightPx * 0.65f).coerceAtLeast(dismissThresholdPx * 2.4f))
+        .coerceIn(0f, 1f)
+    val scrimAlpha = (0.42f * (1f - pullProgress)).coerceIn(0f, 0.42f)
+    val topPullCorner = (24f * (pullOffset.value / dismissThresholdPx).coerceIn(0f, 1f)).dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.settingsBackground.copy(alpha = (1f - pullProgress * 0.42f).coerceIn(0.45f, 1f)))
+            .onSizeChanged { size ->
+                if (size.height > 0) containerHeightPx = size.height.toFloat()
+            }
+            .background(Color.Black.copy(alpha = scrimAlpha))
             .testTag("gallery_root_container")
     ) {
         Column(
@@ -259,11 +270,19 @@ fun GalleryScreen(
                 .nestedScroll(pullDownNestedScroll)
                 .graphicsLayer {
                     translationY = pullOffset.value
-                    val scale = 1f - pullProgress * 0.045f
+                    val scale = 1f - pullProgress * 0.04f
                     scaleX = scale
                     scaleY = scale
                 }
+                .clip(RoundedCornerShape(topStart = topPullCorner, topEnd = topPullCorner))
                 .background(palette.settingsBackground)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                        }
+                    }
+                }
         ) {
             // 1. Top 4-color rainbow stripe spanning the status bar safe area
             GalleryTopRainbowStripe(modifier = directPullDownModifier)

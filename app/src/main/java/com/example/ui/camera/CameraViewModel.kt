@@ -63,10 +63,17 @@ data class PhotoBoothSequenceState(
 /** State driving the tactile film-pack cartridge swap / reload animation. */
 data class FilmSwapAnimationState(
     val eventId: Long = System.nanoTime(),
+    val oldPackId: String = "",
     val oldPackName: String,
+    val oldCartridgeColorHex: String = "#2A2A2D",
+    val oldCartridgeAccentHex: String = "#E87A3E",
+    val newPackId: String = "",
     val newPackName: String,
     val newPackCategory: String,
+    val newCartridgeColorHex: String = "#2A2A2D",
+    val newCartridgeAccentHex: String = "#E87A3E",
     val targetShots: Int,
+    val swapDirection: Int = 1,
     val isReloadSamePack: Boolean = false
 )
 
@@ -623,13 +630,23 @@ class CameraViewModel(
         _uiState.update { it.copy(manualPhotoBoothShotsTaken = 0) }
     }
 
-    fun selectFilmPack(pack: FilmPack) {
-        val currentPack = _uiState.value.selectedFilmPack
+    fun selectFilmPack(pack: FilmPack, swapDirection: Int? = null) {
+        val currentState = _uiState.value
+        val currentPack = currentState.selectedFilmPack
         val isDifferentPack = currentPack.id != pack.id
         if (!isDifferentPack) return
 
         if (manualPhotoBoothFrames.isNotEmpty()) {
             clearManualPhotoBoothShots()
+        }
+
+        val resolvedDirection = when {
+            swapDirection != null -> if (swapDirection < 0) -1 else 1
+            else -> {
+                val oldIdx = currentState.filmPacks.indexOfFirst { it.id == currentPack.id }
+                val newIdx = currentState.filmPacks.indexOfFirst { it.id == pack.id }
+                if (oldIdx >= 0 && newIdx >= 0 && newIdx < oldIdx) -1 else 1
+            }
         }
 
         val resetShots = pack.defaultShotCount
@@ -642,10 +659,17 @@ class CameraViewModel(
                 ledFlickerTriggerId = swapEventId,
                 filmSwapAnimation = FilmSwapAnimationState(
                     eventId = swapEventId,
+                    oldPackId = currentPack.id,
                     oldPackName = currentPack.name,
+                    oldCartridgeColorHex = currentPack.cartridgeColorHex,
+                    oldCartridgeAccentHex = currentPack.cartridgeAccentHex,
+                    newPackId = pack.id,
                     newPackName = pack.name,
                     newPackCategory = pack.category,
+                    newCartridgeColorHex = pack.cartridgeColorHex,
+                    newCartridgeAccentHex = pack.cartridgeAccentHex,
                     targetShots = resetShots,
+                    swapDirection = resolvedDirection,
                     isReloadSamePack = false
                 )
             )
@@ -667,11 +691,12 @@ class CameraViewModel(
         val currentIndex = state.filmPacks.indexOfFirst { it.id == state.selectedFilmPack.id }
             .takeIf { it >= 0 } ?: 0
         val nextIndex = (currentIndex + delta).mod(state.filmPacks.size)
-        selectFilmPack(state.filmPacks[nextIndex])
+        val direction = if (delta < 0) -1 else 1
+        selectFilmPack(state.filmPacks[nextIndex], swapDirection = direction)
     }
 
     fun addAndLoadCustomPack(customPack: FilmPack) {
-        val previousPackName = _uiState.value.selectedFilmPack.name
+        val previousPack = _uiState.value.selectedFilmPack
         val existing = loadedPacksFlow.value.filterNot { it.id == customPack.id }
         loadedPacksFlow.value = existing + customPack
         val resetShots = customPack.defaultShotCount
@@ -684,10 +709,17 @@ class CameraViewModel(
                 ledFlickerTriggerId = swapEventId,
                 filmSwapAnimation = FilmSwapAnimationState(
                     eventId = swapEventId,
-                    oldPackName = previousPackName,
+                    oldPackId = previousPack.id,
+                    oldPackName = previousPack.name,
+                    oldCartridgeColorHex = previousPack.cartridgeColorHex,
+                    oldCartridgeAccentHex = previousPack.cartridgeAccentHex,
+                    newPackId = customPack.id,
                     newPackName = customPack.name,
                     newPackCategory = customPack.category,
+                    newCartridgeColorHex = customPack.cartridgeColorHex,
+                    newCartridgeAccentHex = customPack.cartridgeAccentHex,
                     targetShots = resetShots,
+                    swapDirection = 1,
                     isReloadSamePack = false
                 )
             )
@@ -724,10 +756,17 @@ class CameraViewModel(
                     ledFlickerTriggerId = swapEventId,
                     filmSwapAnimation = FilmSwapAnimationState(
                         eventId = swapEventId,
+                        oldPackId = activePack.id,
                         oldPackName = activePack.name,
+                        oldCartridgeColorHex = activePack.cartridgeColorHex,
+                        oldCartridgeAccentHex = activePack.cartridgeAccentHex,
+                        newPackId = activePack.id,
                         newPackName = activePack.name,
                         newPackCategory = activePack.category,
+                        newCartridgeColorHex = activePack.cartridgeColorHex,
+                        newCartridgeAccentHex = activePack.cartridgeAccentHex,
                         targetShots = targetShots,
+                        swapDirection = 1,
                         isReloadSamePack = true
                     )
                 )

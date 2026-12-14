@@ -86,6 +86,7 @@ import com.example.R
 import com.example.data.model.FilmPack
 import com.example.graphics.FilmShaderRenderer
 import com.example.ui.theme.CameraBodyDark
+import com.example.ui.theme.DisplayHeaderFontFamily
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LoadedBadgeYellow
@@ -93,6 +94,10 @@ import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
+import com.example.ui.theme.StripeGreen
+import com.example.ui.theme.StripePurple
+import com.example.ui.theme.StripeRed
+import com.example.ui.theme.StripeYellow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -235,19 +240,39 @@ fun FilmPackSheet(
         containerColor = colorScheme.background,
         contentColor = colorScheme.onBackground,
         dragHandle = {
-            // Generous full-width handle drag zone for effortless pull-down dismissal
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 8.dp),
-                contentAlignment = Alignment.Center
+            // Signature 4-color rainbow stripe flush at the very top edge + pull-down handle pill
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp)
+                        .testTag("film_sheet_rainbow_stripe")
+                ) {
+                    listOf(StripePurple, StripeGreen, StripeYellow, StripeRed).forEach { stripeColor ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(stripeColor)
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
-                        .size(width = 42.dp, height = 4.5.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.outline)
-                )
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 42.dp, height = 4.5.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.outline)
+                    )
+                }
             }
         }
     ) {
@@ -257,15 +282,27 @@ fun FilmPackSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 20.dp)
         ) {
-            // Centered "Film Packs" Header
+            // Bold geometric uppercase header matching RETCAM, SETTINGS, and GALLERY
+            val sheetHeaderTitle = if (activeTab == 0) {
+                stringResource(R.string.film_sheet_title).uppercase(Locale.US)
+            } else {
+                stringResource(R.string.film_tab_creator).uppercase(Locale.US)
+            }
             Text(
-                text = stringResource(R.string.film_sheet_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                text = sheetHeaderTitle,
+                fontFamily = DisplayHeaderFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 21.sp,
+                lineHeight = 25.sp,
+                letterSpacing = 1.4.sp,
                 color = colorScheme.onBackground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 20.dp)
+                    .testTag("film_sheet_header_title")
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -319,7 +356,11 @@ fun FilmPackSheet(
                     modifier = Modifier.weight(1f, fill = false)
                 )
             } else {
+                val builtInPacks = remember(filmPacks) {
+                    filmPacks.filter { !it.id.startsWith("custom_") && !it.isPhotoBooth }
+                }
                 FilmPackCreatorContent(
+                    builtInPacks = builtInPacks,
                     onSaveAndLoad = { customPack ->
                         animateDismiss {
                             onCreateCustomPack(customPack)
@@ -1176,7 +1217,7 @@ private fun CartridgeSelectorItem(
     }
 }
 
-private fun describeFilmPack(pack: FilmPack): String {
+internal fun describeFilmPack(pack: FilmPack): String {
     if (pack.isPhotoBooth) {
         return "4-shot timed countdown sequence composited into a classic vertical 1×4 photo booth strip."
     }

@@ -274,11 +274,11 @@ object FilmShaderSource {
                         float sLuma = luminance(color);
                         color = clamp(mix(vec3(sLuma), color, max(1.0 + uProSaturation * 0.85, 0.0)), 0.0, 1.0);
                     }
+                }
 
-                    // Custom 3D .cube LUT lookup
-                    if (uLutEnabled > 0.5 && uLutSize >= 2.0) {
-                        color = sampleCubeLut(color, uLutSize);
-                    }
+                // 3c. Custom 3D .cube LUT lookup (from Pro Mode or imported FilmPack .cube)
+                if (uLutEnabled > 0.5 && uLutSize >= 2.0) {
+                    color = sampleCubeLut(color, uLutSize);
                 }
 
                 // 4a. Halation (warm red-amber glow bleeding softly from bright highlights)

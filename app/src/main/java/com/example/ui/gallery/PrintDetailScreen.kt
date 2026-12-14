@@ -79,6 +79,7 @@ import com.example.ui.components.ActionPopupState
 import com.example.ui.components.FloatingActionPopupPill
 import com.example.ui.components.PolaroidPrintCard
 import com.example.ui.components.PrintActionButtonsRow
+import com.example.ui.theme.DisplayHeaderFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.ShutterRed
@@ -202,12 +203,12 @@ fun PrintDetailScreen(
                     }
 
                     Text(
-                        text = stringResource(R.string.gallery_title),
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
+                        text = stringResource(R.string.gallery_title).uppercase(Locale.US),
+                        fontFamily = DisplayHeaderFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 21.sp,
                         lineHeight = 24.sp,
-                        letterSpacing = 1.5.sp,
+                        letterSpacing = 1.4.sp,
                         color = palette.settingsInk,
                         maxLines = 1,
                         softWrap = false,

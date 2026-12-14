@@ -27,6 +27,15 @@ val CaveatFontFamily = FontFamily(
     Font(R.font.caveat, FontWeight.Bold)
 )
 
+/**
+ * Bold geometric uppercase display typeface matching the RETCAM and SETTINGS brand wordmarks,
+ * used for screen & sheet headers (GALLERY, FILM PACKS, FILM PACK CREATOR).
+ */
+val DisplayHeaderFontFamily = FontFamily(
+    Font(R.font.russo_one, FontWeight.Normal),
+    Font(R.font.russo_one, FontWeight.Bold)
+)
+
 val RetCamTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = SpaceGroteskFontFamily,

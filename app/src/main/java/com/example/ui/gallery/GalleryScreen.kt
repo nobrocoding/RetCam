@@ -126,6 +126,7 @@ import com.example.ui.components.POLAROID_ASPECT_RATIO
 import com.example.ui.theme.CameraBodyDark
 import com.example.ui.theme.CameraDeckSurface
 import com.example.ui.theme.CameraSurfaceElevated
+import com.example.ui.theme.DisplayHeaderFontFamily
 import com.example.ui.theme.HandwritingInk
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
@@ -437,17 +438,18 @@ fun GalleryScreen(
                                 text = if (uiState.isViewingRecycleBin) {
                                     stringResource(R.string.gallery_tab_recycle_bin).uppercase(Locale.US)
                                 } else {
-                                    stringResource(R.string.gallery_title)
+                                    stringResource(R.string.gallery_title).uppercase(Locale.US)
                                 },
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.5.sp,
-                                lineHeight = 22.sp,
+                                fontFamily = DisplayHeaderFontFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 21.sp,
+                                lineHeight = 24.sp,
                                 letterSpacing = 1.4.sp,
                                 color = palette.settingsInk,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("gallery_header_title")
                             )
                             Text(
                                 text = if (uiState.isViewingRecycleBin) {

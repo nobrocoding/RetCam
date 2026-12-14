@@ -325,7 +325,10 @@ class CameraGLView(context: Context) : GLSurfaceView(context) {
 
             val currentPro = proSettings
             val isPro = proEnabled
-            syncLutTextureIfNeeded(if (isPro) currentPro.customLutPath else null)
+            val effectiveLutPath = (if (isPro) currentPro.customLutPath else null)
+                ?.takeIf { it.isNotBlank() }
+                ?: currentPack.customLutPath?.takeIf { it.isNotBlank() }
+            syncLutTextureIfNeeded(effectiveLutPath)
 
             GLES20.glUseProgram(program)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)

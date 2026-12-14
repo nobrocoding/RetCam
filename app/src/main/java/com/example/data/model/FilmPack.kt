@@ -24,7 +24,8 @@ data class FilmPack(
     val vhsScanlines: Float = 0f,
     val directFlashFalloff: Float = 0f,
     val cartridgeColorHex: String = "#2A2A2D",
-    val cartridgeAccentHex: String = "#E87A3E"
+    val cartridgeAccentHex: String = "#E87A3E",
+    val customLutPath: String? = null
 ) {
     val isPhotoBooth: Boolean
         get() = id == PHOTO_BOOTH_PACK_ID

@@ -99,9 +99,13 @@ object FilmShaderRenderer {
         var context: EGLContext = EGL14.EGL_NO_CONTEXT
         var surface: EGLSurface = EGL14.EGL_NO_SURFACE
         var program = 0
-        val textures = IntArray(1)
+        val textures = IntArray(2)
+        var parsedLut: ParsedCubeLut? = null
 
         try {
+            if (!pack.customLutPath.isNullOrBlank()) {
+                parsedLut = CubeLutParser.parseFile(File(pack.customLutPath))
+            }
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             check(display != EGL14.EGL_NO_DISPLAY) { "Unable to get EGL14 display" }
 
@@ -145,13 +149,25 @@ object FilmShaderRenderer {
             program = createProgram(FilmShaderSource.VERTEX_SHADER, FilmShaderSource.FRAGMENT_SHADER_2D)
             GLES20.glUseProgram(program)
 
-            GLES20.glGenTextures(1, textures, 0)
+            GLES20.glGenTextures(2, textures, 0)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0])
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+            var lutSize = 0f
+            if (parsedLut != null) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[1])
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, parsedLut.packedBitmap, 0)
+                lutSize = parsedLut.size.toFloat()
+            }
 
             GLES20.glViewport(0, 0, width, height)
 
@@ -176,7 +192,7 @@ object FilmShaderRenderer {
                 program = program,
                 proEnabled = false,
                 settings = ProSettings.Default,
-                lutSize = 0f,
+                lutSize = lutSize,
                 includeLiveAssists = false
             )
 
@@ -185,6 +201,8 @@ object FilmShaderRenderer {
             val outputs = ArrayList<Bitmap>(sources.size)
 
             sources.forEachIndexed { idx, src ->
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0])
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, src, 0)
                 GLES20.glUniform1f(timeLoc, (idx + 1) * 1.37f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -201,7 +219,8 @@ object FilmShaderRenderer {
 
             return outputs
         } finally {
-            if (textures[0] != 0) GLES20.glDeleteTextures(1, textures, 0)
+            parsedLut?.packedBitmap?.let { if (!it.isRecycled) it.recycle() }
+            if (textures[0] != 0 || textures[1] != 0) GLES20.glDeleteTextures(2, textures, 0)
             if (program != 0) GLES20.glDeleteProgram(program)
             if (display != EGL14.EGL_NO_DISPLAY) {
                 EGL14.eglMakeCurrent(
@@ -234,8 +253,11 @@ object FilmShaderRenderer {
         var parsedLut: ParsedCubeLut? = null
 
         try {
-            if (proModeEnabled && !proSettings.customLutPath.isNullOrBlank()) {
-                parsedLut = CubeLutParser.parseFile(File(proSettings.customLutPath))
+            val effectiveLutPath = (if (proModeEnabled) proSettings.customLutPath else null)
+                ?.takeIf { it.isNotBlank() }
+                ?: pack.customLutPath?.takeIf { it.isNotBlank() }
+            if (effectiveLutPath != null) {
+                parsedLut = CubeLutParser.parseFile(File(effectiveLutPath))
             }
 
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -418,7 +440,7 @@ object FilmShaderRenderer {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uLutTexture"), 1)
         GLES20.glUniform1f(
             GLES20.glGetUniformLocation(program, "uLutEnabled"),
-            if (proEnabled && lutSize >= 2f) 1f else 0f
+            if (lutSize >= 2f) 1f else 0f
         )
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uLutSize"), lutSize)
 

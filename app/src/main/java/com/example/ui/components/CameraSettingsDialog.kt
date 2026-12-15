@@ -46,10 +46,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -171,26 +172,27 @@ fun CameraSettingsDialog(
             SettingsHeaderBar(onBack = onDismiss)
 
             // 3. Scrollable settings content constrained for tablets/foldables
+            //    (verticalScroll keeps all glass controls attached to the screen backdrop with zero recycling churn)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.TopCenter
             ) {
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 20.dp,
-                    end = 20.dp,
-                    top = 20.dp,
-                    bottom = 28.dp
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 600.dp)
-                    .navigationBarsPadding()
-            ) {
-                // APPEARANCE
-                item(key = "section_appearance") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 18.dp,
+                            bottom = 28.dp
+                        )
+                ) {
+                    // APPEARANCE
                     SettingsSectionHeader(title = stringResource(R.string.settings_section_appearance))
                     Spacer(modifier = Modifier.height(8.dp))
                     AppearanceSegmentedCard(
@@ -198,10 +200,8 @@ fun CameraSettingsDialog(
                         onSelectMode = onSelectThemeMode
                     )
                     Spacer(modifier = Modifier.height(22.dp))
-                }
 
-                // CAMERA & FEEDBACK
-                item(key = "section_camera_feedback") {
+                    // CAMERA & FEEDBACK
                     SettingsSectionHeader(title = stringResource(R.string.settings_section_camera_feedback))
                     Spacer(modifier = Modifier.height(8.dp))
                     SettingsElevatedCard {
@@ -225,7 +225,7 @@ fun CameraSettingsDialog(
                             onCheckedChange = onToggleRecycleBin,
                             switchTestTag = "recycle_bin_switch"
                         )
-                        androidx.compose.animation.AnimatedVisibility(
+                        AnimatedVisibility(
                             visible = recycleBinEnabled,
                             enter = fadeIn(tween(180)) + expandVertically(
                                 animationSpec = spring(
@@ -247,10 +247,8 @@ fun CameraSettingsDialog(
                         }
                     }
                     Spacer(modifier = Modifier.height(22.dp))
-                }
 
-                // FILM PACKS
-                item(key = "section_film_packs") {
+                    // FILM PACKS
                     SettingsSectionHeader(title = stringResource(R.string.settings_section_film_packs))
                     Spacer(modifier = Modifier.height(8.dp))
                     FilmScrollerSettingsCard(
@@ -266,20 +264,16 @@ fun CameraSettingsDialog(
                         onShowAllFilmPacks = onShowAllFilmPacks
                     )
                     Spacer(modifier = Modifier.height(22.dp))
-                }
 
-                // ABOUT
-                item(key = "section_about") {
+                    // ABOUT
                     SettingsSectionHeader(title = stringResource(R.string.settings_section_about))
                     Spacer(modifier = Modifier.height(8.dp))
                     AboutSettingsCard(
                         onOpenUrl = { url -> openExternalUrl(context, url) }
                     )
                     Spacer(modifier = Modifier.height(18.dp))
-                }
 
-                // Bottom Disclaimer
-                item(key = "section_disclaimer") {
+                    // Bottom Disclaimer
                     Text(
                         text = stringResource(R.string.settings_about_disclaimer),
                         fontFamily = JetBrainsMonoFontFamily,
@@ -292,16 +286,13 @@ fun CameraSettingsDialog(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                             .testTag("settings_disclaimer_text")
                     )
-                }
 
-                // Centered App Logo + Credit Footer (Built with ❤️ in India / Fully Open Source / Made by @nobrocoding / v1.0-stable)
-                item(key = "section_brand_footer") {
+                    // Centered App Logo + Credit Footer
                     SettingsBrandFooter(
                         onOpenGitHub = { openExternalUrl(context, RETCAM_GITHUB_URL) }
                     )
                 }
             }
-        }
         }
     }
 }

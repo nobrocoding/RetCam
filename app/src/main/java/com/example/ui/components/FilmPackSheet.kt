@@ -20,6 +20,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +93,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -110,6 +112,10 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RetCamOffWhite
 import com.example.ui.theme.RetCamShutterRed
 import com.example.ui.theme.RetCamWarmAmber
+import com.example.ui.theme.SettingsStripeOrange
+import com.example.ui.theme.SettingsStripeRed
+import com.example.ui.theme.SettingsStripeTeal
+import com.example.ui.theme.SettingsStripeYellow
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StripeGreen
 import com.example.ui.theme.StripePurple
@@ -249,6 +255,8 @@ fun FilmPackSheet(
         )
     }
 
+    val sheetTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
     ModalBottomSheet(
         onDismissRequest = {
             if (!isProgrammaticDismiss) {
@@ -256,6 +264,7 @@ fun FilmPackSheet(
             }
         },
         sheetState = sheetState,
+        shape = sheetTopShape,
         containerColor = sheetBgColor,
         contentColor = colorScheme.onBackground,
         dragHandle = {
@@ -263,6 +272,7 @@ fun FilmPackSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(sheetTopShape)
                     .background(sheetBgColor),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -272,7 +282,12 @@ fun FilmPackSheet(
                         .height(12.dp)
                         .testTag("film_sheet_rainbow_stripe")
                 ) {
-                    listOf(StripePurple, StripeGreen, StripeYellow, StripeRed).forEach { stripeColor ->
+                    listOf(
+                        SettingsStripeRed,
+                        SettingsStripeOrange,
+                        SettingsStripeYellow,
+                        SettingsStripeTeal
+                    ).forEach { stripeColor ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -391,18 +406,22 @@ fun FilmPackSheet(
                 targetState = activeTab,
                 transitionSpec = {
                     val movingForward = targetState > initialState
+                    val slideSpring = spring<IntOffset>(
+                        dampingRatio = 0.85f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                     val enter = slideInHorizontally(
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = slideSpring,
                         initialOffsetX = { fullWidth ->
                             if (movingForward) fullWidth / 4 else -fullWidth / 4
                         }
-                    ) + fadeIn(animationSpec = tween(durationMillis = 220))
+                    ) + fadeIn(animationSpec = tween(durationMillis = 200))
                     val exit = slideOutHorizontally(
-                        animationSpec = tween(durationMillis = 220),
+                        animationSpec = slideSpring,
                         targetOffsetX = { fullWidth ->
                             if (movingForward) -fullWidth / 4 else fullWidth / 4
                         }
-                    ) + fadeOut(animationSpec = tween(durationMillis = 220))
+                    ) + fadeOut(animationSpec = tween(durationMillis = 160))
                     (enter togetherWith exit).using(
                         SizeTransform(
                             clip = true,
@@ -492,17 +511,14 @@ private fun AppleSlidingSegmentedTabBar(
             val segmentWidth = maxWidth / 2f
             val pillOffsetX by animateDpAsState(
                 targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
-                animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
+                animationSpec = LiquidGlassSpringSpecDp,
                 label = "apple_segmented_pill_offset"
             )
 
             // Smoothly gliding Liquid Glass pill indicator behind the active tab
             Box(
                 modifier = Modifier
-                    .offset(x = pillOffsetX)
+                    .offset { IntOffset(pillOffsetX.roundToPx(), 0) }
                     .width(segmentWidth)
                     .fillMaxHeight()
                     .retCamLiquidGlass(
@@ -551,7 +567,7 @@ private fun SheetSegmentTabLabel(
     val colorScheme = MaterialTheme.colorScheme
     val textColor by animateColorAsState(
         targetValue = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = LiquidGlassSpringSpecColor,
         label = "segmented_tab_label_color"
     )
     Box(
@@ -686,197 +702,195 @@ private fun FilmPacksEightShotContent(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 2. Centered Film Name, Category & Short Description
-        Column(
+        // 2. Centered Film Name & Short Description (smoothly transitions when switching canisters)
+        AnimatedContent(
+            targetState = focusedPack,
+            transitionSpec = {
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+            },
+            label = "focused_pack_metadata",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 24.dp)
+        ) { currentPack ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = focusedPack.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    lineHeight = 24.sp,
-                    color = colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = colorScheme.surface,
-                    modifier = Modifier.border(1.dp, colorScheme.outline.copy(alpha = 0.7f), CircleShape)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = focusedPack.category.uppercase(Locale.US),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp,
-                        color = colorScheme.onSurfaceVariant,
+                        text = currentPack.name,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        lineHeight = 26.sp,
+                        color = colorScheme.onBackground,
                         maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.surface.copy(alpha = 0.72f),
+                        modifier = Modifier.border(1.dp, colorScheme.outline.copy(alpha = 0.45f), CircleShape)
+                    ) {
+                        Text(
+                            text = currentPack.category.uppercase(Locale.US),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = describeFilmPack(currentPack),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 3. Floating 3D Film Canisters over a subtle curved studio deck (matching the attached render)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .padding(horizontal = 24.dp)
+            ) {
+                val deckColor = if (palette.isDark) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.Black.copy(alpha = 0.11f)
+                }
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, size.height * 0.85f)
+                    quadraticTo(
+                        size.width * 0.5f,
+                        size.height * 0.10f,
+                        size.width,
+                        size.height * 0.85f
+                    )
+                }
+                drawPath(
+                    path = path,
+                    color = deckColor,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 1.25.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                )
+            }
+
+            LazyRow(
+                state = cartridgeRowState,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("film_packs_carousel")
+            ) {
+                itemsIndexed(filmPacks, key = { _, pack -> pack.id }) { _, pack ->
+                    val isLoaded = pack.id == loadedPackId
+                    val isSelected = pack.id == focusedPack.id
+
+                    CartridgeSelectorItem(
+                        pack = pack,
+                        isLoaded = isLoaded,
+                        isSelected = isSelected,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onFocusPack(pack)
+                        }
                     )
                 }
             }
-
-            Text(
-                text = describeFilmPack(focusedPack),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 3. Horizontal LazyRow of RetCam's Custom Brand-Colored Film Cartridges
-        LazyRow(
-            state = cartridgeRowState,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 4. Bottom Primary CTA: Glossy Liquid Glass "Load Film" (amber) or "Reload Film" (red)
+        AnimatedContent(
+            targetState = Pair(isFocusedLoaded, focusedPack.id),
+            transitionSpec = {
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+            },
+            label = "film_cta_button_transition",
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("film_packs_carousel")
-        ) {
-            itemsIndexed(filmPacks, key = { _, pack -> pack.id }) { _, pack ->
-                val isLoaded = pack.id == loadedPackId
-                val isSelected = pack.id == focusedPack.id
+                .padding(horizontal = 24.dp)
+        ) { (loadedState, _) ->
+            val ctaInteraction = remember { MutableInteractionSource() }
+            val ctaPressed by ctaInteraction.collectIsPressedAsState()
+            val ctaScale by animateFloatAsState(
+                targetValue = if (ctaPressed) 0.96f else 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "load_film_cta_scale"
+            )
 
-                CartridgeSelectorItem(
-                    pack = pack,
-                    isLoaded = isLoaded,
-                    isSelected = isSelected,
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onFocusPack(pack)
-                    }
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 4. Bottom Primary CTA: "Load Film" or "Reload Film"
-        val ctaInteraction = remember { MutableInteractionSource() }
-        val ctaPressed by ctaInteraction.collectIsPressedAsState()
-        val ctaScale by animateFloatAsState(
-            targetValue = if (ctaPressed) 0.96f else 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessHigh
-            ),
-            label = "load_film_cta_scale"
-        )
-
-        if (!isFocusedLoaded) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(50.dp)
-                    .graphicsLayer {
-                        scaleX = ctaScale
-                        scaleY = ctaScale
-                    }
-                    .retCamLiquidGlass(
-                        shape = CircleShape,
-                        tint = RetCamWarmAmber.copy(alpha = 0.90f),
-                        isDark = false,
-                        accentRimColor = RetCamWarmAmber,
-                        blurRadius = 12.dp,
-                        refractionHeight = 8.dp,
-                        refractionAmount = 16.dp,
-                        shadowRadius = 10.dp,
-                        shadowAlpha = 0.26f,
-                        highlightAlpha = 0.65f
-                    )
-                    .clickable(
-                        interactionSource = ctaInteraction,
-                        indication = null,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLoadPack(focusedPack)
+            if (!loadedState) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .graphicsLayer {
+                            scaleX = ctaScale
+                            scaleY = ctaScale
                         }
-                    )
-                    .testTag("load_film_pack_button")
-            ) {
-                Text(
-                    text = "${stringResource(R.string.load_film_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.3.sp,
-                    color = PureWhite,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(50.dp)
-                    .graphicsLayer {
-                        scaleX = ctaScale
-                        scaleY = ctaScale
-                    }
-                    .retCamLiquidGlass(
-                        shape = CircleShape,
-                        tint = RetCamShutterRed.copy(alpha = 0.90f),
-                        isDark = false,
-                        accentRimColor = RetCamShutterRed,
-                        blurRadius = 12.dp,
-                        refractionHeight = 8.dp,
-                        refractionAmount = 16.dp,
-                        shadowRadius = 10.dp,
-                        shadowAlpha = 0.30f,
-                        highlightAlpha = 0.65f
-                    )
-                    .clickable(
-                        interactionSource = ctaInteraction,
-                        indication = null,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onReloadPack()
-                        }
-                    )
-                    .testTag("reload_film_pack_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = RetCamWarmAmber.copy(alpha = 0.90f),
+                            isDark = false,
+                            accentRimColor = RetCamWarmAmber,
+                            blurRadius = 12.dp,
+                            refractionHeight = 8.dp,
+                            refractionAmount = 16.dp,
+                            shadowRadius = 10.dp,
+                            shadowAlpha = 0.26f,
+                            highlightAlpha = 0.68f
+                        )
+                        .clickable(
+                            interactionSource = ctaInteraction,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLoadPack(focusedPack)
+                            }
+                        )
+                        .testTag("load_film_pack_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = PureWhite,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Text(
-                        text = "${stringResource(R.string.reload_film_cta)} · ${focusedPack.defaultShotCount}/${focusedPack.defaultShotCount}",
+                        text = "${stringResource(R.string.load_film_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
                         fontFamily = SpaceGroteskFontFamily,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.3.sp,
                         color = PureWhite,
@@ -884,6 +898,61 @@ private fun FilmPacksEightShotContent(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .graphicsLayer {
+                            scaleX = ctaScale
+                            scaleY = ctaScale
+                        }
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = RetCamShutterRed.copy(alpha = 0.90f),
+                            isDark = false,
+                            accentRimColor = RetCamShutterRed,
+                            blurRadius = 12.dp,
+                            refractionHeight = 8.dp,
+                            refractionAmount = 16.dp,
+                            shadowRadius = 10.dp,
+                            shadowAlpha = 0.30f,
+                            highlightAlpha = 0.68f
+                        )
+                        .clickable(
+                            interactionSource = ctaInteraction,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onReloadPack()
+                            }
+                        )
+                        .testTag("reload_film_pack_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = PureWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.reload_film_cta)} · ${focusedPack.defaultShotCount}/${focusedPack.defaultShotCount}",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
+                            color = PureWhite,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -901,24 +970,27 @@ internal fun HorizontalPolaroidSamplePreview(
     modifier: Modifier = Modifier,
     animateBitmapTransitions: Boolean = true
 ) {
-    val borderColor = if (isLoaded) LoadedBadgeYellow else Color(0xFFDAD5CA)
+    val borderColor = if (isLoaded) RetCamWarmAmber.copy(alpha = 0.65f) else Color(0xFFDAD5CA)
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                rotationZ = -1.6f
+            }
             .shadow(
-                elevation = 14.dp,
-                shape = RoundedCornerShape(8.dp),
-                ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.55f)
+                elevation = 16.dp,
+                shape = RoundedCornerShape(6.dp),
+                ambientColor = Color.Black.copy(alpha = 0.42f),
+                spotColor = Color.Black.copy(alpha = 0.50f)
             )
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
             .border(
-                width = if (isLoaded) 2.dp else 1.dp,
+                width = if (isLoaded) 1.5.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(6.dp)
             )
-            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp)
             .testTag("film_sample_preview_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1349,69 +1421,56 @@ private fun CartridgeSelectorItem(
 
     val itemScale by animateFloatAsState(
         targetValue = when {
-            isPressed -> 0.92f
-            isSelected -> 1.03f
-            else -> 0.95f
+            isPressed -> 0.90f
+            isSelected -> 1.12f
+            else -> 0.88f
         },
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = 0.85f,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "cartridge_item_scale"
     )
-    val itemElevation by animateDpAsState(
-        targetValue = if (isSelected) 10.dp else 2.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "cartridge_item_elevation"
+    val itemOffsetY by animateDpAsState(
+        targetValue = if (isSelected) (-6).dp else 2.dp,
+        animationSpec = LiquidGlassSpringSpecDp,
+        label = "cartridge_item_lift"
     )
-
-    val highlightBorderColor = when {
-        isSelected && isLoaded -> LoadedBadgeYellow
-        isSelected -> if (palette.isDark) Color.White else colorScheme.onBackground
-        isLoaded -> LoadedBadgeYellow.copy(alpha = 0.55f)
-        else -> colorScheme.outline.copy(alpha = 0.42f)
-    }
-    val borderWidth = when {
-        isSelected -> 2.dp
-        isLoaded -> 1.25.dp
-        else -> 1.dp
-    }
+    val dotSize by animateDpAsState(
+        targetValue = if (isSelected) 7.dp else 5.dp,
+        animationSpec = LiquidGlassSpringSpecDp,
+        label = "cartridge_dot_size"
+    )
+    val dotColor by animateColorAsState(
+        targetValue = when {
+            isSelected && isLoaded -> RetCamWarmAmber
+            isSelected -> if (palette.isDark) PureWhite else palette.settingsInk
+            isLoaded -> RetCamWarmAmber.copy(alpha = 0.55f)
+            else -> colorScheme.outline.copy(alpha = 0.45f)
+        },
+        animationSpec = LiquidGlassSpringSpecColor,
+        label = "cartridge_dot_color"
+    )
 
     Column(
         modifier = Modifier
-            .width(92.dp)
+            .width(86.dp)
+            .offset { IntOffset(0, itemOffsetY.roundToPx()) }
             .graphicsLayer {
                 scaleX = itemScale
                 scaleY = itemScale
+                alpha = if (isSelected) 1f else 0.84f
             }
-            .shadow(
-                elevation = itemElevation,
-                shape = RoundedCornerShape(14.dp),
-                ambientColor = Color.Black.copy(alpha = 0.4f),
-                spotColor = Color.Black.copy(alpha = 0.45f)
-            )
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isSelected) {
-                    colorScheme.surfaceVariant
-                } else {
-                    colorScheme.surface
-                }
-            )
-            .border(
-                width = borderWidth,
-                color = highlightBorderColor,
-                shape = RoundedCornerShape(14.dp)
-            )
+            .clip(RoundedCornerShape(16.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
             .testTag("film_pack_item_${pack.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         FilmPackCartridgePreview(
             pack = pack,
@@ -1428,6 +1487,12 @@ private fun CartridgeSelectorItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .size(dotSize)
+                .clip(CircleShape)
+                .background(dotColor)
         )
     }
 }

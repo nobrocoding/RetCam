@@ -98,6 +98,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -270,12 +271,16 @@ internal fun FilmPackCreatorContent(
         targetState = stage,
         transitionSpec = {
             val forward = targetState.ordinal >= initialState.ordinal
-            val enterSlide = slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) {
+            val slideSpring = spring<IntOffset>(
+                dampingRatio = 0.85f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+            val enterSlide = slideInHorizontally(slideSpring) {
                 if (forward) it / 4 else -it / 4
             } + fadeIn(tween(180))
-            val exitSlide = slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) {
+            val exitSlide = slideOutHorizontally(slideSpring) {
                 if (forward) -it / 5 else it / 5
-            } + fadeOut(tween(130))
+            } + fadeOut(tween(140))
             enterSlide togetherWith exitSlide
         },
         label = "creator_stage_transition",
@@ -970,8 +975,8 @@ private fun CreatorEditorBody(
             }
         }
 
-        // 1. Live GPU 3-Sample Polaroid Preview Card (pinned above controls so GLSurfaceView
-        //    never clips during scroll and updates at 60fps directly on every dial drag frame)
+        // 1. Centered Classic Polaroid Live GPU 3-Sample Preview Card (pinned above controls so
+        //    GLSurfaceView never clips during scroll and updates at 60fps directly on every drag frame)
         LiveGlPolaroidSamplePreview(
             pack = draftPack,
             baseSamples = baseSamples,
@@ -994,13 +999,12 @@ private fun CreatorEditorBody(
                 view.updateFilmPack(draftPack)
             },
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp)
-                .padding(horizontal = 22.dp)
+                .widthIn(max = 248.dp)
+                .fillMaxWidth(0.68f)
                 .testTag("creator_live_preview_card")
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Scrollable controls column below the live GPU preview
         Column(
@@ -1204,9 +1208,9 @@ private fun CreatorEditorBody(
                     range = selectedParam.range,
                     defaultValue = activeBaseline,
                     accentColor = RetCamWarmAmber,
-                    trackColor = palette.settingsMutedInk.copy(alpha = 0.42f),
+                    trackColor = palette.settingsMutedInk.copy(alpha = 0.44f),
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
+                        .fillMaxWidth(0.56f)
                         .height(14.dp)
                 )
 
@@ -1225,8 +1229,8 @@ private fun CreatorEditorBody(
                         glPreviewView?.updateFilmPack(packWithParamUpdated(selectedParam, next))
                     },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(66.dp)
+                        .fillMaxWidth(0.76f)
+                        .height(54.dp)
                         .testTag("creator_ridged_dial_wheel")
                 )
             }
@@ -1373,27 +1377,27 @@ private fun LiveGlPolaroidSamplePreview(
         modifier = modifier
             .shadow(
                 elevation = 14.dp,
-                shape = RoundedCornerShape(8.dp),
-                ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.55f)
+                shape = RoundedCornerShape(4.dp),
+                ambientColor = Color.Black.copy(alpha = 0.30f),
+                spotColor = Color.Black.copy(alpha = 0.36f)
             )
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
             .border(
-                width = 1.dp,
-                color = Color(0xFFDAD5CA),
-                shape = RoundedCornerShape(8.dp)
+                width = 0.85.dp,
+                color = Color(0xFFE0DDD5),
+                shape = RoundedCornerShape(4.dp)
             )
-            .padding(10.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp)
             .testTag("film_sample_preview_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Live GPU Polaroid sample viewport (swipe left/right or tap to switch between the 3 scenes)
+            // Classic square Polaroid live GPU sample viewport (swipe left/right or tap to switch scenes)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.38f)
-                    .clip(RoundedCornerShape(3.dp))
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(2.dp))
                     .background(Color(0xFF141416))
             ) {
                 AndroidView(
@@ -1461,34 +1465,11 @@ private fun LiveGlPolaroidSamplePreview(
                             )
                         }
                 )
-
-                // Subtle top-left scene counter pill (drawn in Compose above the media-overlay GLSurfaceView)
-                val activeLabel = sampleLabels.getOrElse(activeSampleIndex) { "" }.uppercase(Locale.US)
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.56f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = "0${activeSampleIndex + 1}/03 · $activeLabel",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 8.5.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp,
-                        color = PolaroidPaper,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(9.dp))
 
-            // Classic Polaroid bottom chin: film signature on left, 3 tappable scene pills on right
+            // Classic Polaroid bottom chin: 3 compact scene indicator dots on left + PREVIEW // RETCAM signature on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1496,19 +1477,6 @@ private fun LiveGlPolaroidSamplePreview(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = pack.name.uppercase(Locale.US),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp,
-                    color = HandwritingInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1519,27 +1487,43 @@ private fun LiveGlPolaroidSamplePreview(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) HandwritingInk else PaperMutedInk.copy(alpha = 0.16f)
+                                    if (active) RetCamWarmAmber else PaperMutedInk.copy(alpha = 0.25f)
                                 )
                                 .clickable { onSelectSample(idx) }
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = if (active) 7.dp else 4.dp, vertical = 3.dp)
                                 .testTag("sample_scene_chip_$idx"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = label.uppercase(Locale.US),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 8.sp,
-                                lineHeight = 10.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                letterSpacing = 0.5.sp,
-                                color = if (active) PolaroidPaper else PaperMutedInk,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            if (active) {
+                                Text(
+                                    text = label.uppercase(Locale.US),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 7.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp,
+                                    color = PureWhite,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            } else {
+                                Box(modifier = Modifier.size(3.dp))
+                            }
                         }
                     }
                 }
+
+                Text(
+                    text = "PREVIEW // ${pack.name.uppercase(Locale.US).take(10)}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.6.sp,
+                    color = PaperMutedInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

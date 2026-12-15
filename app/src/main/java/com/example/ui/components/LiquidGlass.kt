@@ -27,12 +27,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +47,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,15 +75,35 @@ import com.kyant.backdrop.shadow.Shadow
 /**
  * Ambient [LayerBackdrop] provided by top-level screen / sheet containers so foreground
  * Liquid Glass controls can refract the underlying surface cleanly without render recursion.
- * Always `null` on API < 33 where the frosted specular glass fallback is rendered instead.
+ * Always `null` on API < 33 or before the backdrop layer is attached with a valid non-zero size.
  */
 val LocalRetCamBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 /**
+ * Shared Apple/iOS-style spring specification used across all sliding Liquid Glass indicators,
+ * segmented pills, and toggle thumbs.
+ */
+val LiquidGlassSpringSpecDp = spring<Dp>(
+    dampingRatio = 0.85f,
+    stiffness = Spring.StiffnessMediumLow
+)
+
+val LiquidGlassSpringSpecColor = spring<Color>(
+    dampingRatio = 0.85f,
+    stiffness = Spring.StiffnessMediumLow
+)
+
+/**
  * Wraps a screen or sheet with a dedicated sibling [LayerBackdrop] background layer on API 33+
  * (powered by `io.github.kyant0:backdrop`), and a clean solid/subtle ambient background on API < 33.
- * Because the backdrop is strictly a sibling behind [content], foreground `drawBackdrop` calls
- * never trigger recursive layer capture.
+ *
+ * Safety guarantees:
+ * - Strictly guarded by `Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU` (API 33+).
+ * - Because the backdrop is strictly a sibling behind [content], foreground `drawBackdrop` calls
+ *   never trigger recursive layer capture.
+ * - `LocalRetCamBackdrop` is only provided once the sibling backdrop layer is attached and has
+ *   non-zero dimensions, preventing `NullPointerException` / `IllegalStateException` during
+ *   `AnimatedVisibility` transitions or first-frame composition.
  */
 @Composable
 fun LiquidGlassBackdropContainer(
@@ -90,10 +115,20 @@ fun LiquidGlassBackdropContainer(
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val backdrop = rememberLayerBackdrop()
+        var isBackdropReady by remember { mutableStateOf(false) }
+
         Box(modifier = modifier) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .onGloballyPositioned { coords ->
+                        val ready = coords.isAttached &&
+                            coords.size.width > 0 &&
+                            coords.size.height > 0
+                        if (isBackdropReady != ready) {
+                            isBackdropReady = ready
+                        }
+                    }
                     .layerBackdrop(backdrop)
                     .background(backgroundColor)
             ) {
@@ -101,7 +136,9 @@ fun LiquidGlassBackdropContainer(
                     LiquidGlassAmbientBacking(isDark = isDark)
                 }
             }
-            CompositionLocalProvider(LocalRetCamBackdrop provides backdrop) {
+            CompositionLocalProvider(
+                LocalRetCamBackdrop provides if (isBackdropReady) backdrop else null
+            ) {
                 content()
             }
         }
@@ -163,11 +200,11 @@ private fun LiquidGlassAmbientBacking(isDark: Boolean) {
 /**
  * Core RetCam Liquid Glass surface modifier.
  *
- * - On Android 13+ (API 33+) when a [LayerBackdrop] is available, renders true optical
- *   refraction (`lens`), vibrancy, Gaussian `blur`, directional SDF `Highlight`, and soft `Shadow`
- *   using `Kyant0/AndroidLiquidGlass` (`com.kyant.backdrop`).
- * - On API < 33 (or when no backdrop is present), falls back cleanly to a multi-layer frosted
- *   glass surface with translucent sheen gradient, specular rim border, and soft elevation shadow.
+ * - On Android 13+ (API 33+) when [enableBackdropRefraction] is true and a ready [LayerBackdrop]
+ *   is available, renders true optical refraction (`lens`), vibrancy, Gaussian `blur`, directional
+ *   SDF `Highlight`, and soft `Shadow` using `Kyant0/AndroidLiquidGlass` (`com.kyant.backdrop`).
+ * - On API < 33 (or when no backdrop is present / nesting is avoided), falls back cleanly to a
+ *   standard frosted glass surface (`alpha = 0.85f` + `1.dp` white/specular border + soft shadow).
  */
 fun Modifier.retCamLiquidGlass(
     shape: Shape,
@@ -181,25 +218,30 @@ fun Modifier.retCamLiquidGlass(
     shadowAlpha: Float = if (isDark) 0.34f else 0.12f,
     highlightAlpha: Float = if (isDark) 0.42f else 0.78f,
     chromaticAberration: Boolean = false,
+    enableBackdropRefraction: Boolean = true,
     backdropOverride: LayerBackdrop? = null
 ): Modifier = composed {
-    val activeBackdrop = backdropOverride ?: LocalRetCamBackdrop.current
+    val activeBackdrop = if (enableBackdropRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        backdropOverride ?: LocalRetCamBackdrop.current
+    } else {
+        null
+    }
 
     val rimBrush = remember(isDark, accentRimColor) {
         if (accentRimColor != null) {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.52f else 0.82f),
-                    accentRimColor.copy(alpha = if (isDark) 0.70f else 0.55f),
+                    Color.White.copy(alpha = if (isDark) 0.55f else 0.88f),
+                    accentRimColor.copy(alpha = if (isDark) 0.70f else 0.56f),
                     accentRimColor.copy(alpha = if (isDark) 0.45f else 0.38f)
                 )
             )
         } else if (isDark) {
             Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.28f),
-                    Color.White.copy(alpha = 0.11f),
-                    Color.White.copy(alpha = 0.06f)
+                    Color.White.copy(alpha = 0.30f),
+                    Color.White.copy(alpha = 0.13f),
+                    Color.White.copy(alpha = 0.07f)
                 )
             )
         } else {
@@ -207,13 +249,13 @@ fun Modifier.retCamLiquidGlass(
                 colors = listOf(
                     Color.White.copy(alpha = 0.96f),
                     Color(0xFFDAD7CE).copy(alpha = 0.65f),
-                    Color.White.copy(alpha = 0.78f)
+                    Color.White.copy(alpha = 0.82f)
                 )
             )
         }
     }
 
-    val sheenTop = if (isDark) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.52f)
+    val sheenTop = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.54f)
     val sheenBottom = if (isDark) Color.Black.copy(alpha = 0.08f) else Color(0xFFDEDBD2).copy(alpha = 0.14f)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBackdrop != null) {
@@ -222,14 +264,21 @@ fun Modifier.retCamLiquidGlass(
                 backdrop = activeBackdrop,
                 shape = { shape },
                 effects = {
-                    vibrancy()
-                    blur(blurRadius.toPx())
-                    lens(
-                        refractionHeight = refractionHeight.toPx(),
-                        refractionAmount = refractionAmount.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = chromaticAberration
-                    )
+                    val minDim = minOf(size.width, size.height)
+                    if (minDim > 4f) {
+                        vibrancy()
+                        blur(blurRadius.toPx().coerceAtLeast(1f))
+                        if (shape is CornerBasedShape) {
+                            val safeH = refractionHeight.toPx().coerceIn(1f, minDim * 0.40f)
+                            val safeAmt = refractionAmount.toPx().coerceIn(1f, minDim * 0.45f)
+                            lens(
+                                refractionHeight = safeH,
+                                refractionAmount = safeAmt,
+                                depthEffect = true,
+                                chromaticAberration = chromaticAberration
+                            )
+                        }
+                    }
                 },
                 highlight = {
                     Highlight(
@@ -260,17 +309,37 @@ fun Modifier.retCamLiquidGlass(
             )
             .border(width = 1.dp, brush = rimBrush, shape = shape)
     } else {
-        // Clean frosted specular glass fallback for API 24–32
+        // Standard frosted glass fallback (alpha = 0.85f + 1.dp white/specular border) for API < 33
+        // or nested container cards so Settings and overlays never crash or stall on any Android version.
         val fallbackShadow = (shadowRadius * 0.55f).coerceIn(0.dp, 8.dp)
+        val baseAlpha = tint.alpha.coerceAtLeast(0.85f).coerceAtMost(0.95f)
         val fallbackFillBrush = Brush.verticalGradient(
             colors = listOf(
-                if (isDark) tint.copy(alpha = (tint.alpha + 0.12f).coerceAtMost(0.94f))
-                else Color.White.copy(alpha = (tint.alpha + 0.12f).coerceAtMost(0.94f)),
-                tint.copy(alpha = (tint.alpha + 0.08f).coerceAtMost(0.92f)),
-                if (isDark) tint.copy(alpha = (tint.alpha + 0.14f).coerceAtMost(0.96f))
-                else tint.copy(alpha = (tint.alpha + 0.06f).coerceAtMost(0.90f))
+                if (isDark) tint.copy(alpha = (baseAlpha + 0.04f).coerceAtMost(0.95f))
+                else Color.White.copy(alpha = 0.88f),
+                tint.copy(alpha = baseAlpha),
+                if (isDark) tint.copy(alpha = (baseAlpha + 0.06f).coerceAtMost(0.96f))
+                else tint.copy(alpha = 0.85f)
             )
         )
+        val fallbackBorderBrush = if (accentRimColor != null) {
+            rimBrush
+        } else {
+            Brush.verticalGradient(
+                colors = if (isDark) {
+                    listOf(
+                        Color.White.copy(alpha = 0.26f),
+                        Color.White.copy(alpha = 0.12f)
+                    )
+                } else {
+                    listOf(
+                        Color.White.copy(alpha = 0.96f),
+                        Color(0xFFDCD9D0).copy(alpha = 0.72f),
+                        Color.White.copy(alpha = 0.86f)
+                    )
+                }
+            )
+        }
         this
             .then(
                 if (fallbackShadow > 0.dp) {
@@ -286,7 +355,7 @@ fun Modifier.retCamLiquidGlass(
             )
             .clip(shape)
             .background(fallbackFillBrush)
-            .border(width = 1.dp, brush = rimBrush, shape = shape)
+            .border(width = 1.dp, brush = fallbackBorderBrush, shape = shape)
     }
 }
 
@@ -317,9 +386,9 @@ fun LiquidGlassCircleButton(
         label = "liquid_glass_circle_scale"
     )
     val resolvedTint = tint ?: if (palette.isDark) {
-        if (enabled) Color(0xFF282A30).copy(alpha = 0.72f) else Color(0xFF1D1E22).copy(alpha = 0.56f)
+        if (enabled) Color(0xFF282A30).copy(alpha = 0.76f) else Color(0xFF1D1E22).copy(alpha = 0.60f)
     } else {
-        if (enabled) Color(0xFFFDFCFA).copy(alpha = 0.74f) else Color(0xFFEBE8E0).copy(alpha = 0.58f)
+        if (enabled) Color(0xFFFDFCFA).copy(alpha = 0.78f) else Color(0xFFEBE8E0).copy(alpha = 0.62f)
     }
 
     Box(
@@ -353,8 +422,12 @@ fun LiquidGlassCircleButton(
 }
 
 /**
- * Elevated Liquid Glass card used for Settings sections (`APPEARANCE`, `CAMERA & FEEDBACK`,
+ * Elevated frosted Liquid Glass card used for Settings sections (`APPEARANCE`, `CAMERA & FEEDBACK`,
  * `FILM PACKS`, `ABOUT`) and Creator cards.
+ *
+ * Uses [enableBackdropRefraction] = false so child interactive Liquid Glass controls
+ * (such as [LiquidGlassSegmentedControl]) can safely refract the screen backdrop without
+ * nesting `drawBackdrop` inside another offscreen `drawBackdrop` layer.
  */
 @Composable
 fun LiquidGlassCard(
@@ -367,9 +440,9 @@ fun LiquidGlassCard(
     val palette = LocalRetCamPalette.current
     val shape = RoundedCornerShape(cornerRadius)
     val resolvedTint = tint ?: if (palette.isDark) {
-        Color(0xFF222429).copy(alpha = 0.76f)
+        Color(0xFF23252A).copy(alpha = 0.86f)
     } else {
-        Color(0xFFFCFBF8).copy(alpha = 0.78f)
+        Color(0xFFFCFBF8).copy(alpha = 0.88f)
     }
 
     Column(
@@ -384,7 +457,8 @@ fun LiquidGlassCard(
                 refractionHeight = 10.dp,
                 refractionAmount = 18.dp,
                 shadowRadius = if (palette.isDark) 8.dp else 11.dp,
-                shadowAlpha = if (palette.isDark) 0.34f else 0.09f
+                shadowAlpha = if (palette.isDark) 0.34f else 0.09f,
+                enableBackdropRefraction = false
             )
     ) {
         content()
@@ -394,6 +468,9 @@ fun LiquidGlassCard(
 /**
  * Apple / iOS-style Liquid Glass sliding segmented control used in Settings (`System | Dark | Light`,
  * `10 Days | 30 Days | 90 Days`) and Film Packs (`Film Packs | Film Pack Creator`).
+ *
+ * Uses `animateDpAsState` with `spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)`
+ * and placement-phase `IntOffset` so the sliding glass pill glides smoothly at 60–120 fps.
  */
 @Composable
 fun <T> LiquidGlassSegmentedControl(
@@ -407,16 +484,24 @@ fun <T> LiquidGlassSegmentedControl(
 ) {
     val palette = LocalRetCamPalette.current
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val trackBg = if (palette.isDark) {
-        Color(0xFF15161A).copy(alpha = 0.76f)
-    } else {
-        Color(0xFFE7E5DF).copy(alpha = 0.82f)
-    }
-    val trackBorder = if (palette.isDark) {
-        Color.White.copy(alpha = 0.12f)
-    } else {
-        Color(0xFFD5D2CA).copy(alpha = 0.85f)
-    }
+    val trackBg by animateColorAsState(
+        targetValue = if (palette.isDark) {
+            Color(0xFF15161A).copy(alpha = 0.78f)
+        } else {
+            Color(0xFFE7E5DF).copy(alpha = 0.84f)
+        },
+        animationSpec = LiquidGlassSpringSpecColor,
+        label = "lg_segment_track_bg"
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = if (palette.isDark) {
+            Color.White.copy(alpha = 0.12f)
+        } else {
+            Color(0xFFD5D2CA).copy(alpha = 0.85f)
+        },
+        animationSpec = LiquidGlassSpringSpecColor,
+        label = "lg_segment_track_border"
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -430,24 +515,25 @@ fun <T> LiquidGlassSegmentedControl(
         val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
-            animationSpec = spring(
-                dampingRatio = 0.85f,
-                stiffness = Spring.StiffnessMediumLow
-            ),
+            animationSpec = LiquidGlassSpringSpecDp,
             label = "lg_segment_pill_offset"
         )
 
-        val pillTint = when {
-            useAmberPill -> palette.settingsAccent.copy(alpha = 0.90f)
-            palette.isDark -> Color(0xFF3E4048).copy(alpha = 0.78f)
-            else -> Color(0xFFFFFFFF).copy(alpha = 0.88f)
-        }
+        val pillTint by animateColorAsState(
+            targetValue = when {
+                useAmberPill -> palette.settingsAccent.copy(alpha = 0.90f)
+                palette.isDark -> Color(0xFF3E4048).copy(alpha = 0.82f)
+                else -> Color(0xFFFFFFFF).copy(alpha = 0.90f)
+            },
+            animationSpec = LiquidGlassSpringSpecColor,
+            label = "lg_segment_pill_tint"
+        )
         val pillAccentRim = if (useAmberPill) palette.settingsAccent else null
 
-        // Glossy sliding Liquid Glass pill
+        // Smoothly gliding Liquid Glass pill (placement-phase offset for zero relayout jank)
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .retCamLiquidGlass(
@@ -474,7 +560,7 @@ fun <T> LiquidGlassSegmentedControl(
                 val isPressed by interactionSource.collectIsPressedAsState()
                 val pressScale by animateFloatAsState(
                     targetValue = if (isPressed) 0.95f else 1f,
-                    animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessHigh),
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
                     label = "lg_segment_scale_$tag"
                 )
                 val targetTextColor = when {
@@ -484,7 +570,7 @@ fun <T> LiquidGlassSegmentedControl(
                 }
                 val textColor by animateColorAsState(
                     targetValue = targetTextColor,
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = LiquidGlassSpringSpecColor,
                     label = "lg_segment_text_$tag"
                 )
 
@@ -526,7 +612,8 @@ fun <T> LiquidGlassSegmentedControl(
 
 /**
  * Tactile Liquid Glass toggle switch matching the Settings render:
- * warm amber (`#E87A3E`) track when checked and a glossy translucent specular glass thumb.
+ * warm amber (`#E87A3E`) track when checked and a glossy translucent specular glass thumb
+ * gliding smoothly with `spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)`.
  */
 @Composable
 fun LiquidGlassPillSwitch(
@@ -539,7 +626,7 @@ fun LiquidGlassPillSwitch(
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.settingsAccent else palette.settingsSwitchOffTrack,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = LiquidGlassSpringSpecColor,
         label = "lg_switch_track"
     )
     val trackBorder by animateColorAsState(
@@ -548,17 +635,17 @@ fun LiquidGlassPillSwitch(
         } else {
             palette.settingsSwitchOffBorder.copy(alpha = 0.55f)
         },
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = LiquidGlassSpringSpecColor,
         label = "lg_switch_border"
     )
     val thumbSize by animateDpAsState(
         targetValue = if (checked) 25.dp else 21.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = LiquidGlassSpringSpecDp,
         label = "lg_switch_thumb_size"
     )
     val thumbOffsetX by animateDpAsState(
         targetValue = if (checked) 26.dp else 4.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = LiquidGlassSpringSpecDp,
         label = "lg_switch_thumb_offset"
     )
 
@@ -580,7 +667,7 @@ fun LiquidGlassPillSwitch(
         // Glossy translucent Liquid Glass thumb with specular dome reflection
         Box(
             modifier = Modifier
-                .offset(x = thumbOffsetX)
+                .offset { IntOffset(thumbOffsetX.roundToPx(), 0) }
                 .size(thumbSize)
                 .shadow(
                     elevation = if (checked) 3.dp else 1.5.dp,
@@ -599,9 +686,9 @@ fun LiquidGlassPillSwitch(
                             )
                         } else {
                             listOf(
-                                PureWhite.copy(alpha = if (palette.isDark) 0.75f else 0.92f),
-                                if (palette.isDark) Color(0xFF9EA2AD).copy(alpha = 0.85f)
-                                else Color(0xFFE3E0D7).copy(alpha = 0.85f)
+                                PureWhite.copy(alpha = if (palette.isDark) 0.78f else 0.94f),
+                                if (palette.isDark) Color(0xFF9EA2AD).copy(alpha = 0.86f)
+                                else Color(0xFFE3E0D7).copy(alpha = 0.86f)
                             )
                         },
                         center = Offset(10f, 8f),

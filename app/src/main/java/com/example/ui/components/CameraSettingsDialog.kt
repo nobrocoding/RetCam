@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -70,10 +71,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +90,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -109,6 +115,8 @@ import com.example.ui.theme.SettingsStripeRed
 import com.example.ui.theme.SettingsStripeTeal
 import com.example.ui.theme.SettingsStripeYellow
 import com.example.ui.theme.ShutterRed
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.util.Locale
 
 private const val RETCAM_GITHUB_URL = "https://github.com/nobrocoding/RetCam"
@@ -152,17 +160,19 @@ fun CameraSettingsDialog(
 
     BackHandler(onBack = onDismiss)
 
-    LiquidGlassBackdropContainer(
+    val rootModifier = Modifier
+        .fillMaxSize()
+        .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {}
+        )
+        .testTag("camera_settings_dialog")
+
+    SettingsRootBackdropContainer(
         backgroundColor = palette.settingsBackground,
         isDark = palette.isDark,
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-            .testTag("camera_settings_dialog")
+        modifier = rootModifier
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Top 4-color rainbow stripe spanning the status bar safe area
@@ -291,6 +301,81 @@ fun CameraSettingsDialog(
                     SettingsBrandFooter(
                         onOpenGitHub = { openExternalUrl(context, RETCAM_GITHUB_URL) }
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Root backdrop container for [CameraSettingsDialog]:
+ * - On Android 13+ (API 33+), creates [rememberLayerBackdrop] at the Settings root and captures
+ *   a sibling background layer via `.layerBackdrop(backdrop)` BEFORE any child `drawBackdrop` /
+ *   `retCamLiquidGlass` control composes. `LocalRetCamBackdrop` is only provided once the root
+ *   backdrop is attached with positive non-zero size and has drawn its first frame.
+ * - On API < 33, renders a clean frosted Material 3 [Surface] fallback with no `RenderEffect` or
+ *   `AndroidLiquidGlass` calls.
+ */
+@Composable
+private fun SettingsRootBackdropContainer(
+    backgroundColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val backdrop = rememberLayerBackdrop()
+        var isBackdropMeasured by remember { mutableStateOf(false) }
+        var isBackdropDrawn by remember { mutableStateOf(false) }
+
+        LaunchedEffect(isBackdropMeasured) {
+            if (isBackdropMeasured) {
+                withFrameNanos { }
+                isBackdropDrawn = true
+            } else {
+                isBackdropDrawn = false
+            }
+        }
+
+        DisposableEffect(Unit) {
+            onDispose {
+                isBackdropMeasured = false
+                isBackdropDrawn = false
+            }
+        }
+
+        Box(modifier = modifier) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .layerBackdrop(backdrop)
+                    .onGloballyPositioned { coords ->
+                        val ready = coords.isAttached &&
+                            coords.size.width > 0 &&
+                            coords.size.height > 0
+                        if (isBackdropMeasured != ready) {
+                            isBackdropMeasured = ready
+                        }
+                    }
+                    .background(backgroundColor)
+            ) {
+                LiquidGlassAmbientBacking(isDark = isDark)
+            }
+            CompositionLocalProvider(
+                LocalRetCamBackdrop provides if (isBackdropMeasured && isBackdropDrawn) backdrop else null
+            ) {
+                content()
+            }
+        }
+    } else {
+        Surface(
+            color = backgroundColor,
+            modifier = modifier
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LiquidGlassAmbientBacking(isDark = isDark)
+                CompositionLocalProvider(LocalRetCamBackdrop provides null) {
+                    content()
                 }
             }
         }

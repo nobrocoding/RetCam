@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,14 +30,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -75,7 +80,7 @@ import com.kyant.backdrop.shadow.Shadow
 /**
  * Ambient [LayerBackdrop] provided by top-level screen / sheet containers so foreground
  * Liquid Glass controls can refract the underlying surface cleanly without render recursion.
- * Always `null` on API < 33 or before the backdrop layer is attached with a valid non-zero size.
+ * Always `null` on API < 33 or before the backdrop layer is attached and drawn with a non-zero size.
  */
 val LocalRetCamBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
@@ -95,15 +100,14 @@ val LiquidGlassSpringSpecColor = spring<Color>(
 
 /**
  * Wraps a screen or sheet with a dedicated sibling [LayerBackdrop] background layer on API 33+
- * (powered by `io.github.kyant0:backdrop`), and a clean solid/subtle ambient background on API < 33.
+ * (powered by `io.github.kyant0:backdrop`), and a clean frosted [Surface] background on API < 33.
  *
  * Safety guarantees:
  * - Strictly guarded by `Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU` (API 33+).
  * - Because the backdrop is strictly a sibling behind [content], foreground `drawBackdrop` calls
  *   never trigger recursive layer capture.
- * - `LocalRetCamBackdrop` is only provided once the sibling backdrop layer is attached and has
- *   non-zero dimensions, preventing `NullPointerException` / `IllegalStateException` during
- *   `AnimatedVisibility` transitions or first-frame composition.
+ * - `LocalRetCamBackdrop` is only provided after the sibling backdrop layer is attached with
+ *   non-zero dimensions AND has completed its first frame draw, and resets cleanly on dispose.
  */
 @Composable
 fun LiquidGlassBackdropContainer(
@@ -115,21 +119,38 @@ fun LiquidGlassBackdropContainer(
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val backdrop = rememberLayerBackdrop()
-        var isBackdropReady by remember { mutableStateOf(false) }
+        var isBackdropMeasured by remember { mutableStateOf(false) }
+        var isBackdropDrawn by remember { mutableStateOf(false) }
+
+        LaunchedEffect(isBackdropMeasured) {
+            if (isBackdropMeasured) {
+                withFrameNanos { }
+                isBackdropDrawn = true
+            } else {
+                isBackdropDrawn = false
+            }
+        }
+
+        DisposableEffect(Unit) {
+            onDispose {
+                isBackdropMeasured = false
+                isBackdropDrawn = false
+            }
+        }
 
         Box(modifier = modifier) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .layerBackdrop(backdrop)
                     .onGloballyPositioned { coords ->
                         val ready = coords.isAttached &&
                             coords.size.width > 0 &&
                             coords.size.height > 0
-                        if (isBackdropReady != ready) {
-                            isBackdropReady = ready
+                        if (isBackdropMeasured != ready) {
+                            isBackdropMeasured = ready
                         }
                     }
-                    .layerBackdrop(backdrop)
                     .background(backgroundColor)
             ) {
                 if (showAmbientSheen) {
@@ -137,20 +158,23 @@ fun LiquidGlassBackdropContainer(
                 }
             }
             CompositionLocalProvider(
-                LocalRetCamBackdrop provides if (isBackdropReady) backdrop else null
+                LocalRetCamBackdrop provides if (isBackdropMeasured && isBackdropDrawn) backdrop else null
             ) {
                 content()
             }
         }
     } else {
-        Box(
-            modifier = modifier.background(backgroundColor)
+        Surface(
+            color = backgroundColor,
+            modifier = modifier
         ) {
-            if (showAmbientSheen) {
-                LiquidGlassAmbientBacking(isDark = isDark)
-            }
-            CompositionLocalProvider(LocalRetCamBackdrop provides null) {
-                content()
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (showAmbientSheen) {
+                    LiquidGlassAmbientBacking(isDark = isDark)
+                }
+                CompositionLocalProvider(LocalRetCamBackdrop provides null) {
+                    content()
+                }
             }
         }
     }
@@ -161,7 +185,7 @@ fun LiquidGlassBackdropContainer(
  * lenses catch delicate edge light without altering RetCam's `#F8F7F4` / `#1E1E20` palette.
  */
 @Composable
-private fun LiquidGlassAmbientBacking(isDark: Boolean) {
+internal fun LiquidGlassAmbientBacking(isDark: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -200,11 +224,12 @@ private fun LiquidGlassAmbientBacking(isDark: Boolean) {
 /**
  * Core RetCam Liquid Glass surface modifier.
  *
- * - On Android 13+ (API 33+) when [enableBackdropRefraction] is true and a ready [LayerBackdrop]
- *   is available, renders true optical refraction (`lens`), vibrancy, Gaussian `blur`, directional
- *   SDF `Highlight`, and soft `Shadow` using `Kyant0/AndroidLiquidGlass` (`com.kyant.backdrop`).
- * - On API < 33 (or when no backdrop is present / nesting is avoided), falls back cleanly to a
- *   standard frosted glass surface (`alpha = 0.85f` + `1.dp` white/specular border + soft shadow).
+ * - On Android 13+ (API 33+) when [enableBackdropRefraction] is true, a ready [LayerBackdrop]
+ *   is available, AND this composable itself is attached with positive measured dimensions
+ *   (`width > 4px && height > 4px`), renders true optical refraction (`lens`), vibrancy, Gaussian
+ *   `blur`, directional SDF `Highlight`, and soft `Shadow` using `Kyant0/AndroidLiquidGlass`.
+ * - On API < 33, on initial unmeasured / zero-sized composition frames, or when no backdrop is
+ *   present, falls back cleanly to a frosted glass surface (`alpha = 0.85f` + `1.dp` border).
  */
 fun Modifier.retCamLiquidGlass(
     shape: Shape,
@@ -225,6 +250,14 @@ fun Modifier.retCamLiquidGlass(
         backdropOverride ?: LocalRetCamBackdrop.current
     } else {
         null
+    }
+
+    // Track this child's own layout attachment & non-zero measured dimensions so `drawBackdrop`
+    // is NEVER attached to an unmeasured or zero-sized layout on initial composition or during
+    // AnimatedVisibility enter/exit transitions.
+    var isChildReady by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { isChildReady = false }
     }
 
     val rimBrush = remember(isDark, accentRimColor) {
@@ -258,8 +291,17 @@ fun Modifier.retCamLiquidGlass(
     val sheenTop = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.54f)
     val sheenBottom = if (isDark) Color.Black.copy(alpha = 0.08f) else Color(0xFFDEDBD2).copy(alpha = 0.14f)
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBackdrop != null) {
-        this
+    val measuredModifier = this.onGloballyPositioned { coords ->
+        val ready = coords.isAttached &&
+            coords.size.width > 4 &&
+            coords.size.height > 4
+        if (isChildReady != ready) {
+            isChildReady = ready
+        }
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBackdrop != null && isChildReady) {
+        measuredModifier
             .drawBackdrop(
                 backdrop = activeBackdrop,
                 shape = { shape },
@@ -309,8 +351,8 @@ fun Modifier.retCamLiquidGlass(
             )
             .border(width = 1.dp, brush = rimBrush, shape = shape)
     } else {
-        // Standard frosted glass fallback (alpha = 0.85f + 1.dp white/specular border) for API < 33
-        // or nested container cards so Settings and overlays never crash or stall on any Android version.
+        // Standard frosted glass fallback (alpha = 0.85f + 1.dp white/specular border) for API < 33,
+        // initial unmeasured frames, or nested container cards.
         val fallbackShadow = (shadowRadius * 0.55f).coerceIn(0.dp, 8.dp)
         val baseAlpha = tint.alpha.coerceAtLeast(0.85f).coerceAtMost(0.95f)
         val fallbackFillBrush = Brush.verticalGradient(
@@ -340,7 +382,7 @@ fun Modifier.retCamLiquidGlass(
                 }
             )
         }
-        this
+        measuredModifier
             .then(
                 if (fallbackShadow > 0.dp) {
                     Modifier.shadow(
@@ -425,9 +467,9 @@ fun LiquidGlassCircleButton(
  * Elevated frosted Liquid Glass card used for Settings sections (`APPEARANCE`, `CAMERA & FEEDBACK`,
  * `FILM PACKS`, `ABOUT`) and Creator cards.
  *
- * Uses [enableBackdropRefraction] = false so child interactive Liquid Glass controls
- * (such as [LiquidGlassSegmentedControl]) can safely refract the screen backdrop without
- * nesting `drawBackdrop` inside another offscreen `drawBackdrop` layer.
+ * Uses a frosted Material 3 [Surface] on API < 33 and non-recursive frosted styling on API 33+
+ * so child interactive Liquid Glass controls (such as [LiquidGlassSegmentedControl]) can safely
+ * refract the root screen backdrop without nesting `drawBackdrop` inside another offscreen layer.
  */
 @Composable
 fun LiquidGlassCard(
@@ -445,23 +487,42 @@ fun LiquidGlassCard(
         Color(0xFFFCFBF8).copy(alpha = 0.88f)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .retCamLiquidGlass(
-                shape = shape,
-                tint = resolvedTint,
-                isDark = palette.isDark,
-                accentRimColor = accentRimColor,
-                blurRadius = 16.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 18.dp,
-                shadowRadius = if (palette.isDark) 8.dp else 11.dp,
-                shadowAlpha = if (palette.isDark) 0.34f else 0.09f,
-                enableBackdropRefraction = false
-            )
-    ) {
-        content()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .retCamLiquidGlass(
+                    shape = shape,
+                    tint = resolvedTint,
+                    isDark = palette.isDark,
+                    accentRimColor = accentRimColor,
+                    blurRadius = 16.dp,
+                    refractionHeight = 10.dp,
+                    refractionAmount = 18.dp,
+                    shadowRadius = if (palette.isDark) 8.dp else 11.dp,
+                    shadowAlpha = if (palette.isDark) 0.34f else 0.09f,
+                    enableBackdropRefraction = false
+                )
+        ) {
+            content()
+        }
+    } else {
+        val borderColor = accentRimColor?.copy(alpha = 0.55f) ?: if (palette.isDark) {
+            Color.White.copy(alpha = 0.16f)
+        } else {
+            Color.White.copy(alpha = 0.90f)
+        }
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = resolvedTint.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = if (palette.isDark) 3.dp else 5.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
+        }
     }
 }
 
@@ -513,6 +574,7 @@ fun <T> LiquidGlassSegmentedControl(
             .padding(3.5.dp)
     ) {
         val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
+        val hasValidSize = segmentWidth > 4.dp && maxHeight > 4.dp
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * selectedIndex,
             animationSpec = LiquidGlassSpringSpecDp,
@@ -530,25 +592,27 @@ fun <T> LiquidGlassSegmentedControl(
         )
         val pillAccentRim = if (useAmberPill) palette.settingsAccent else null
 
-        // Smoothly gliding Liquid Glass pill (placement-phase offset for zero relayout jank)
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .retCamLiquidGlass(
-                    shape = CircleShape,
-                    tint = pillTint,
-                    isDark = if (useAmberPill) false else palette.isDark,
-                    accentRimColor = pillAccentRim,
-                    blurRadius = 10.dp,
-                    refractionHeight = 6.dp,
-                    refractionAmount = 12.dp,
-                    shadowRadius = 7.dp,
-                    shadowAlpha = if (useAmberPill) 0.24f else if (palette.isDark) 0.34f else 0.11f,
-                    highlightAlpha = if (useAmberPill) 0.60f else 0.76f
-                )
-        )
+        // Smoothly gliding Liquid Glass pill — only composed once BoxWithConstraints has valid non-zero dimensions
+        if (hasValidSize) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                    .width(segmentWidth)
+                    .fillMaxHeight()
+                    .retCamLiquidGlass(
+                        shape = CircleShape,
+                        tint = pillTint,
+                        isDark = if (useAmberPill) false else palette.isDark,
+                        accentRimColor = pillAccentRim,
+                        blurRadius = 10.dp,
+                        refractionHeight = 6.dp,
+                        refractionAmount = 12.dp,
+                        shadowRadius = 7.dp,
+                        shadowAlpha = if (useAmberPill) 0.24f else if (palette.isDark) 0.34f else 0.11f,
+                        highlightAlpha = if (useAmberPill) 0.60f else 0.76f
+                    )
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxSize(),

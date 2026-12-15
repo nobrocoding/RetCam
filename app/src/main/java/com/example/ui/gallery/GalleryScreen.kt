@@ -1,21 +1,29 @@
 package com.example.ui.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +62,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
@@ -111,18 +120,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.R
+import com.example.data.local.GalleryThumbnailCache
 import com.example.data.local.PrintEntity
 import com.example.data.model.AspectFormat
 import com.example.data.repository.PrintRepository
 import com.example.ui.components.FloatingActionPopupPill
+import com.example.ui.components.LiquidGlassBackdropContainer
+import com.example.ui.components.LiquidGlassCircleButton
 import com.example.ui.components.POLAROID_ASPECT_RATIO
+import com.example.ui.components.retCamLiquidGlass
 import com.example.ui.theme.CameraBodyDark
 import com.example.ui.theme.CameraDeckSurface
 import com.example.ui.theme.CameraSurfaceElevated
@@ -140,10 +152,18 @@ import com.example.ui.theme.StripePurple
 import com.example.ui.theme.StripeRed
 import com.example.ui.theme.StripeYellow
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+// Hoisted immutable drawing constants to avoid per-frame allocations during 60–120 fps grid scrolling
+private val PolaroidCardShape = RoundedCornerShape(2.dp)
+private val PolaroidPaperBrush = Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom))
+private val PolaroidDefaultBorderColor = Color(0xFFDFDAD0)
+private val PolaroidPhotoBorderColor = Color(0xFFD0CBC0)
+private val GalleryCaptionDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd MMM", Locale.US)
+}
 
 @Composable
 fun GalleryScreen(
@@ -196,6 +216,18 @@ fun GalleryScreen(
 
     LaunchedEffect(uiState.isViewingRecycleBin) {
         exitMultiSelect()
+    }
+
+    // Preload downsampled (~512px) thumbnails into RAM as soon as Gallery opens or list updates
+    LaunchedEffect(uiState.prints, uiState.deletedPrints) {
+        val allToWarm = if (uiState.isViewingRecycleBin) {
+            uiState.deletedPrints + uiState.prints
+        } else {
+            uiState.prints + uiState.deletedPrints
+        }
+        if (allToWarm.isNotEmpty()) {
+            viewModel.preloadThumbnails(allToWarm)
+        }
     }
 
     LaunchedEffect(currentVisiblePrints, isMultiSelectMode) {
@@ -326,7 +358,9 @@ fun GalleryScreen(
             .background(Color.Black.copy(alpha = scrimAlpha))
             .testTag("gallery_root_container")
     ) {
-        Column(
+        LiquidGlassBackdropContainer(
+            backgroundColor = palette.settingsBackground,
+            isDark = palette.isDark,
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(pullDownNestedScroll)
@@ -337,7 +371,6 @@ fun GalleryScreen(
                     scaleY = scale
                 }
                 .clip(RoundedCornerShape(topStart = topPullCorner, topEnd = topPullCorner))
-                .background(palette.settingsBackground)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -346,159 +379,186 @@ fun GalleryScreen(
                     }
                 }
         ) {
+            Column(modifier = Modifier.fillMaxSize()) {
             // 1. Top 4-color rainbow stripe spanning the status bar safe area
             GalleryTopRainbowStripe(modifier = directPullDownModifier)
 
-            // 2. Clean geometric GALLERY header bar (switches seamlessly to Multi-Select bar)
+            // 2. Clean geometric GALLERY header bar with Liquid Glass controls (animates smoothly between Normal & Multi-Select)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.settingsHeader)
                     .then(directPullDownModifier)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(60.dp)
-                        .padding(start = 4.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (isMultiSelectMode) {
-                        IconButton(
-                            onClick = { exitMultiSelect() },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("gallery_exit_select_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.gallery_exit_select_desc),
-                                tint = palette.settingsInk,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                AnimatedContent(
+                    targetState = isMultiSelectMode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+                        ) { if (targetState) -it / 4 else it / 4 }) togetherWith
+                            (fadeOut(tween(130)) + slideOutVertically(tween(150)) { if (targetState) it / 4 else -it / 4 })
+                    },
+                    label = "gallery_header_mode_transition"
+                ) { multiSelectActive ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (multiSelectActive) {
+                            LiquidGlassCircleButton(
+                                onClick = { exitMultiSelect() },
+                                size = 44.dp,
+                                shadowRadius = 8.dp,
+                                modifier = Modifier.testTag("gallery_exit_select_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.gallery_exit_select_desc),
+                                    tint = palette.settingsInk,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
 
-                        Text(
-                            text = stringResource(R.string.gallery_selected_count, selectedPrints.size),
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.5.sp,
-                            lineHeight = 22.sp,
-                            letterSpacing = 1.2.sp,
-                            color = palette.settingsInk,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        HeaderActionPillButton(
-                            label = stringResource(
-                                if (allVisibleSelected) R.string.gallery_deselect_all
-                                else R.string.gallery_select_all
-                            ),
-                            isHighlighted = allVisibleSelected,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedPrintIds = if (allVisibleSelected) {
-                                    emptySet()
-                                } else {
-                                    currentVisiblePrints.mapTo(HashSet()) { it.id }
-                                }
-                            },
-                            modifier = Modifier.testTag("gallery_select_all_button")
-                        )
-                    } else {
-                        IconButton(
-                            onClick = {
-                                if (uiState.isViewingRecycleBin) {
-                                    viewModel.setViewingRecycleBin(false)
-                                } else {
-                                    onBack()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("gallery_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = stringResource(R.string.back_to_camera),
-                                tint = palette.settingsInk,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.Center
-                        ) {
                             Text(
-                                text = if (uiState.isViewingRecycleBin) {
-                                    stringResource(R.string.gallery_tab_recycle_bin).uppercase(Locale.US)
-                                } else {
-                                    stringResource(R.string.gallery_title).uppercase(Locale.US)
-                                },
-                                fontFamily = DisplayHeaderFontFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 21.sp,
-                                lineHeight = 24.sp,
-                                letterSpacing = 1.4.sp,
+                                text = stringResource(R.string.gallery_selected_count, selectedPrints.size),
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.5.sp,
+                                lineHeight = 22.sp,
+                                letterSpacing = 1.2.sp,
                                 color = palette.settingsInk,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("gallery_header_title")
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = if (uiState.isViewingRecycleBin) {
-                                    "${uiState.deletedPrints.size} IN BIN"
-                                } else {
-                                    "${uiState.prints.size} PRINTS"
-                                },
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                lineHeight = 13.sp,
-                                letterSpacing = 0.8.sp,
-                                color = palette.settingsMutedInk,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (currentVisiblePrints.isNotEmpty()) {
-                                HeaderActionPillButton(
-                                    label = stringResource(R.string.gallery_action_select),
-                                    isHighlighted = false,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        isMultiSelectMode = true
-                                    },
-                                    modifier = Modifier.testTag("gallery_select_button")
+                            HeaderActionPillButton(
+                                label = stringResource(
+                                    if (allVisibleSelected) R.string.gallery_deselect_all
+                                    else R.string.gallery_select_all
+                                ),
+                                isHighlighted = allVisibleSelected,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedPrintIds = if (allVisibleSelected) {
+                                        emptySet()
+                                    } else {
+                                        currentVisiblePrints.mapTo(HashSet()) { it.id }
+                                    }
+                                },
+                                modifier = Modifier.testTag("gallery_select_all_button")
+                            )
+                        } else {
+                            LiquidGlassCircleButton(
+                                onClick = {
+                                    if (uiState.isViewingRecycleBin) {
+                                        viewModel.setViewingRecycleBin(false)
+                                    } else {
+                                        onBack()
+                                    }
+                                },
+                                size = 44.dp,
+                                shadowRadius = 8.dp,
+                                modifier = Modifier.testTag("gallery_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.back_to_camera),
+                                    tint = palette.settingsInk,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
 
-                            if (uiState.recycleBinEnabled) {
-                                RecycleBinPillButton(
-                                    isViewingRecycleBin = uiState.isViewingRecycleBin,
-                                    deletedPrintsCount = uiState.deletedPrints.size,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setViewingRecycleBin(!uiState.isViewingRecycleBin)
-                                    }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (uiState.isViewingRecycleBin) {
+                                        stringResource(R.string.gallery_tab_recycle_bin).uppercase(Locale.US)
+                                    } else {
+                                        stringResource(R.string.gallery_title).uppercase(Locale.US)
+                                    },
+                                    fontFamily = DisplayHeaderFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 21.sp,
+                                    lineHeight = 24.sp,
+                                    letterSpacing = 1.2.sp,
+                                    color = palette.settingsInk,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("gallery_header_title")
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (uiState.isViewingRecycleBin) {
+                                            "${uiState.deletedPrints.size} IN BIN"
+                                        } else {
+                                            "${uiState.prints.size} PRINTS"
+                                        },
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 13.sp,
+                                        letterSpacing = 0.8.sp,
+                                        color = palette.settingsMutedInk,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.5.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.settingsAccent)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AnimatedVisibility(
+                                    visible = currentVisiblePrints.isNotEmpty(),
+                                    enter = fadeIn(tween(160)) + scaleIn(
+                                        initialScale = 0.9f,
+                                        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)
+                                    ),
+                                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f)
+                                ) {
+                                    HeaderActionPillButton(
+                                        label = stringResource(R.string.gallery_action_select),
+                                        isHighlighted = false,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isMultiSelectMode = true
+                                        },
+                                        modifier = Modifier.testTag("gallery_select_button")
+                                    )
+                                }
+
+                                if (uiState.recycleBinEnabled) {
+                                    RecycleBinPillButton(
+                                        isViewingRecycleBin = uiState.isViewingRecycleBin,
+                                        deletedPrintsCount = uiState.deletedPrints.size,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.setViewingRecycleBin(!uiState.isViewingRecycleBin)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
             }
 
             // 3. Subtle centered pull-down handle directly below the header
@@ -524,164 +584,171 @@ fun GalleryScreen(
                     .fillMaxSize()
                     .navigationBarsPadding()
             ) {
-                if (uiState.isViewingRecycleBin) {
-                    RecycleBinSection(
-                        deletedPrints = uiState.deletedPrints,
-                        retentionDays = uiState.recycleBinRetentionDays,
-                        isMultiSelectMode = isMultiSelectMode,
-                        selectedPrintIds = selectedPrintIds,
-                        onToggleSelect = { togglePrintSelection(it.id) },
-                        onLongClickSelect = { enterMultiSelectWith(it.id) },
-                        onRestore = viewModel::restorePrint,
-                        onRequestPermanentDelete = { printPendingPermanentDelete = it },
-                        onRequestEmptyBin = { showEmptyBinConfirm = true },
-                        emptyStateModifier = directPullDownModifier,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                } else {
-                    if (uiState.availablePackFilters.size > 1) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = uiState.selectedPackFilter == null,
-                                    onClick = { viewModel.selectPackFilter(null) },
-                                    label = {
-                                        Text(
-                                            text = stringResource(R.string.gallery_all_packs),
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = uiState.selectedPackFilter == null,
-                                        borderColor = palette.settingsBorder,
-                                        selectedBorderColor = palette.settingsInk
-                                    ),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = palette.settingsCard,
-                                        labelColor = palette.settingsMutedInk,
-                                        selectedContainerColor = palette.settingsInk,
-                                        selectedLabelColor = palette.settingsHeader
-                                    )
-                                )
-                            }
-                            items(uiState.availablePackFilters) { packName ->
-                                val isSelected = uiState.selectedPackFilter == packName
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { viewModel.selectPackFilter(packName) },
-                                    label = {
-                                        Text(
-                                            text = packName,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = isSelected,
-                                        borderColor = palette.settingsBorder,
-                                        selectedBorderColor = palette.settingsInk
-                                    ),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = palette.settingsCard,
-                                        labelColor = palette.settingsMutedInk,
-                                        selectedContainerColor = palette.settingsInk,
-                                        selectedLabelColor = palette.settingsHeader
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    if (uiState.prints.isEmpty()) {
-                        EmptyGalleryState(
-                            onReturnToCamera = onBack,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(directPullDownModifier)
+                AnimatedContent(
+                    targetState = uiState.isViewingRecycleBin,
+                    transitionSpec = {
+                        val direction = if (targetState) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        ) { it / 4 * direction } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing)
+                            ) { -it / 4 * direction } + fadeOut(tween(140)))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    label = "gallery_bin_view_transition"
+                ) { viewingBin ->
+                    if (viewingBin) {
+                        RecycleBinSection(
+                            deletedPrints = uiState.deletedPrints,
+                            retentionDays = uiState.recycleBinRetentionDays,
+                            isMultiSelectMode = isMultiSelectMode,
+                            selectedPrintIds = selectedPrintIds,
+                            onToggleSelect = { togglePrintSelection(it.id) },
+                            onLongClickSelect = { enterMultiSelectWith(it.id) },
+                            onRestore = viewModel::restorePrint,
+                            onRequestPermanentDelete = { printPendingPermanentDelete = it },
+                            onRequestEmptyBin = { showEmptyBinConfirm = true },
+                            emptyStateModifier = directPullDownModifier,
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            val gridColumns = if (maxWidth >= 600.dp) {
-                                GridCells.Adaptive(minSize = 180.dp)
-                            } else {
-                                GridCells.Fixed(2)
-                            }
-                            LazyVerticalGrid(
-                                columns = gridColumns,
-                                contentPadding = PaddingValues(
-                                    start = 18.dp,
-                                    end = 18.dp,
-                                    top = 12.dp,
-                                    bottom = 16.dp
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 900.dp)
-                                    .testTag("gallery_prints_grid")
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            AnimatedVisibility(
+                                visible = uiState.availablePackFilters.isNotEmpty(),
+                                enter = fadeIn(tween(180)),
+                                exit = fadeOut(tween(120))
                             ) {
-                                items(uiState.prints, key = { it.id }) { print ->
-                                    val isSelected = print.id in selectedPrintIds
-                                    GalleryPolaroidTile(
-                                        print = print,
-                                        isMultiSelectMode = isMultiSelectMode,
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            if (isMultiSelectMode) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    item(key = "filter_all") {
+                                        GalleryPackFilterPill(
+                                            label = stringResource(R.string.gallery_all_packs),
+                                            selected = uiState.selectedPackFilter == null,
+                                            onClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                togglePrintSelection(print.id)
-                                            } else {
-                                                onOpenPrint(print.id)
+                                                viewModel.selectPackFilter(null)
                                             }
-                                        },
-                                        onLongClick = {
-                                            if (isMultiSelectMode) {
-                                                togglePrintSelection(print.id)
-                                            } else {
-                                                enterMultiSelectWith(print.id)
+                                        )
+                                    }
+                                    items(
+                                        items = uiState.availablePackFilters,
+                                        key = { "filter_$it" }
+                                    ) { packName ->
+                                        GalleryPackFilterPill(
+                                            label = packName,
+                                            selected = uiState.selectedPackFilter == packName,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.selectPackFilter(packName)
                                             }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (uiState.prints.isEmpty()) {
+                                EmptyGalleryState(
+                                    onReturnToCamera = onBack,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(directPullDownModifier)
+                                )
+                            } else {
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    val gridMaxWidth = maxWidth.coerceAtMost(900.dp)
+                                    val columnCount = if (maxWidth >= 600.dp) {
+                                        ((gridMaxWidth - 36.dp) / 180.dp).toInt().coerceAtLeast(3)
+                                    } else {
+                                        2
+                                    }
+                                    val approxTileWidthDp = remember(gridMaxWidth, columnCount) {
+                                        ((gridMaxWidth - 36.dp - (16.dp * (columnCount - 1))) / columnCount)
+                                            .coerceAtLeast(110.dp)
+                                    }
+                                    val gridColumns = remember(columnCount) { GridCells.Fixed(columnCount) }
+
+                                    LazyVerticalGrid(
+                                        columns = gridColumns,
+                                        contentPadding = PaddingValues(
+                                            start = 18.dp,
+                                            end = 18.dp,
+                                            top = 12.dp,
+                                            bottom = 16.dp
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 900.dp)
+                                            .testTag("gallery_prints_grid")
+                                    ) {
+                                        items(
+                                            items = uiState.prints,
+                                            key = { it.id },
+                                            contentType = {
+                                                if (it.resolvedAspectFormat == AspectFormat.PHOTO_BOOTH_STRIP) "booth" else "print"
+                                            }
+                                        ) { print ->
+                                            val isSelected = print.id in selectedPrintIds
+                                            GalleryPolaroidTile(
+                                                print = print,
+                                                tileWidthDp = approxTileWidthDp,
+                                                isMultiSelectMode = isMultiSelectMode,
+                                                isSelected = isSelected,
+                                                onClick = {
+                                                    if (isMultiSelectMode) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        togglePrintSelection(print.id)
+                                                    } else {
+                                                        onOpenPrint(print.id)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (isMultiSelectMode) {
+                                                        togglePrintSelection(print.id)
+                                                    } else {
+                                                        enterMultiSelectWith(print.id)
+                                                    }
+                                                }
+                                            )
                                         }
+                                    }
+                                }
+
+                                // Subtle monospace footer prompt when not in multi-select mode
+                                AnimatedVisibility(
+                                    visible = !isMultiSelectMode,
+                                    enter = fadeIn(tween(180)),
+                                    exit = fadeOut(tween(120))
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.gallery_tap_to_view_hint),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = 1.2.sp,
+                                        lineHeight = 16.sp,
+                                        color = palette.settingsMutedInk,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                                            .testTag("gallery_tap_hint")
                                     )
                                 }
                             }
-                        }
-
-                        // Subtle monospace footer prompt when not in multi-select mode
-                        if (!isMultiSelectMode) {
-                            Text(
-                                text = stringResource(R.string.gallery_tap_to_view_hint),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 1.2.sp,
-                                lineHeight = 16.sp,
-                                color = palette.settingsMutedInk,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                                    .testTag("gallery_tap_hint")
-                            )
                         }
                     }
                 }
@@ -719,6 +786,7 @@ fun GalleryScreen(
                         }
                     )
                 }
+            }
             }
         }
 
@@ -881,25 +949,18 @@ private fun RecycleBinPillButton(
         ),
         label = "recycle_pill_scale"
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) palette.settingsInk else palette.settingsHeader,
-        animationSpec = tween(durationMillis = 180),
-        label = "recycle_pill_container"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) {
-            palette.settingsInk
-        } else if (palette.isDark) {
-            palette.settingsBorder
-        } else {
-            palette.settingsInk.copy(alpha = 0.78f)
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            isViewingRecycleBin -> Color(0xFF28282C).copy(alpha = 0.88f)
+            palette.isDark -> Color(0xFF282A30).copy(alpha = 0.72f)
+            else -> Color(0xFFFDFCFA).copy(alpha = 0.78f)
         },
-        animationSpec = tween(durationMillis = 180),
-        label = "recycle_pill_border"
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "recycle_pill_tint"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isViewingRecycleBin) palette.settingsHeader else palette.settingsInk,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (isViewingRecycleBin) PureWhite else palette.settingsInk,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "recycle_pill_content"
     )
 
@@ -915,51 +976,126 @@ private fun RecycleBinPillButton(
             .testTag("gallery_tab_recycle_bin"),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.graphicsLayer {
+        Row(
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .retCamLiquidGlass(
+                    shape = CircleShape,
+                    tint = glassTint,
+                    isDark = isViewingRecycleBin || palette.isDark,
+                    accentRimColor = if (isViewingRecycleBin) palette.settingsAccent else null,
+                    blurRadius = 12.dp,
+                    refractionHeight = 7.dp,
+                    refractionAmount = 14.dp,
+                    shadowRadius = 8.dp,
+                    shadowAlpha = if (palette.isDark) 0.34f else 0.12f
+                )
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = stringResource(
+                    if (isViewingRecycleBin) R.string.recycle_bin_exit_desc
+                    else R.string.recycle_bin_pill_desc
+                ),
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = deletedPrintsCount.toString(),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun GalleryPackFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessHigh),
+        label = "gallery_filter_pill_scale"
+    )
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            selected && !palette.isDark -> Color(0xFF28282C).copy(alpha = 0.88f)
+            selected && palette.isDark -> Color(0xFF34363D).copy(alpha = 0.86f)
+            palette.isDark -> Color(0xFF23252A).copy(alpha = 0.70f)
+            else -> Color(0xFFFDFCFA).copy(alpha = 0.78f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "gallery_filter_pill_tint"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) PureWhite else palette.settingsInk,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "gallery_filter_pill_text"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier
+            .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .heightIn(min = 38.dp)
+            .retCamLiquidGlass(
+                shape = CircleShape,
+                tint = glassTint,
+                isDark = selected || palette.isDark,
+                blurRadius = 12.dp,
+                refractionHeight = 7.dp,
+                refractionAmount = 14.dp,
+                shadowRadius = if (selected) 9.dp else 7.dp,
+                shadowAlpha = if (selected) 0.24f else if (palette.isDark) 0.30f else 0.11f
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            fontFamily = SpaceGroteskFontFamily,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
+        AnimatedVisibility(
+            visible = selected,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.5f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.5f)
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(containerColor)
-                    .border(1.2.dp, borderColor, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(
-                        if (isViewingRecycleBin) R.string.recycle_bin_exit_desc
-                        else R.string.recycle_bin_pill_desc
-                    ),
-                    tint = contentColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = deletedPrintsCount.toString(),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = contentColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            // Signature orange corner indicator dot matching the Gallery mockup
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 1.dp, y = (-1).dp)
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (deletedPrintsCount > 0 || isViewingRecycleBin) palette.settingsAccent else palette.settingsAccent.copy(alpha = 0.85f))
-                    .border(1.dp, palette.settingsHeader, CircleShape)
+                    .background(palette.settingsAccent)
             )
         }
     }
@@ -973,47 +1109,69 @@ private fun HeaderActionPillButton(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalRetCamPalette.current
-    val containerColor by animateColorAsState(
-        targetValue = if (isHighlighted) palette.settingsInk else palette.settingsHeader,
-        animationSpec = tween(durationMillis = 160),
-        label = "header_pill_container"
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+        label = "header_pill_scale"
+    )
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            isHighlighted -> Color(0xFF28282C).copy(alpha = 0.88f)
+            palette.isDark -> Color(0xFF282A30).copy(alpha = 0.72f)
+            else -> Color(0xFFFDFCFA).copy(alpha = 0.78f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "header_pill_tint"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isHighlighted) palette.settingsHeader else palette.settingsInk,
-        animationSpec = tween(durationMillis = 160),
+        targetValue = if (isHighlighted) PureWhite else palette.settingsInk,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "header_pill_content"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isHighlighted -> palette.settingsInk
-            palette.isDark -> palette.settingsBorder
-            else -> palette.settingsInk.copy(alpha = 0.65f)
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "header_pill_border"
     )
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 11.5.sp,
-            lineHeight = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(CircleShape)
-                .background(containerColor)
-                .border(1.2.dp, borderColor, CircleShape)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-        )
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .retCamLiquidGlass(
+                    shape = CircleShape,
+                    tint = glassTint,
+                    isDark = isHighlighted || palette.isDark,
+                    blurRadius = 12.dp,
+                    refractionHeight = 7.dp,
+                    refractionAmount = 14.dp,
+                    shadowRadius = 8.dp,
+                    shadowAlpha = if (palette.isDark) 0.34f else 0.12f
+                )
+                .padding(horizontal = 15.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = label,
+                fontFamily = SpaceGroteskFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -1025,8 +1183,18 @@ private fun SelectionCheckBadge(
     val palette = LocalRetCamPalette.current
     val fillColor by animateColorAsState(
         targetValue = if (isSelected) palette.settingsAccent else Color.Black.copy(alpha = 0.36f),
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
         label = "selection_badge_fill"
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.4f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "selection_check_scale"
+    )
+    val checkAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(durationMillis = 130),
+        label = "selection_check_alpha"
     )
     Box(
         modifier = modifier
@@ -1036,12 +1204,18 @@ private fun SelectionCheckBadge(
             .border(1.8.dp, PureWhite, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (isSelected) {
+        if (checkAlpha > 0.01f) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
                 tint = PureWhite,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier
+                    .size(15.dp)
+                    .graphicsLayer {
+                        scaleX = checkScale
+                        scaleY = checkScale
+                        alpha = checkAlpha
+                    }
             )
         }
     }
@@ -1320,25 +1494,32 @@ private fun RecycleBinPrintRow(
     onRestore: () -> Unit,
     onDeleteForever: () -> Unit
 ) {
-    val context = LocalContext.current
     val palette = LocalRetCamPalette.current
-    val daysLeft = PrintRepository.daysRemaining(print.deletedAt, retentionDays)
-    val daysLabel = if (daysLeft == 1) "1 day left" else "$daysLeft days left"
+    val daysLeft = remember(print.deletedAt, retentionDays) {
+        PrintRepository.daysRemaining(print.deletedAt, retentionDays)
+    }
+    val daysLabel = remember(daysLeft) {
+        if (daysLeft == 1) "1 day left" else "$daysLeft days left"
+    }
     val borderColor by animateColorAsState(
         targetValue = if (isSelected) palette.settingsAccent else palette.settingsBorder,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "bin_row_border"
     )
-    val containerColor = if (isSelected) {
-        palette.settingsAccent.copy(alpha = if (palette.isDark) 0.14f else 0.08f)
-    } else {
-        palette.settingsCard
-    }
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            palette.settingsAccent.copy(alpha = if (palette.isDark) 0.14f else 0.08f)
+        } else {
+            palette.settingsCard
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "bin_row_container"
+    )
 
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(16.dp),
-        shadowElevation = if (palette.isDark) 2.dp else 3.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -1360,11 +1541,18 @@ private fun RecycleBinPrintRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isMultiSelectMode) {
+            AnimatedVisibility(
+                visible = isMultiSelectMode,
+                enter = fadeIn(tween(150)) + scaleIn(
+                    initialScale = 0.7f,
+                    animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)
+                ),
+                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.7f)
+            ) {
                 SelectionCheckBadge(isSelected = isSelected)
             }
 
-            // Mini Polaroid print thumbnail
+            // Mini Polaroid print thumbnail (instant RAM hit)
             Box(
                 modifier = Modifier
                     .width(72.dp)
@@ -1375,13 +1563,9 @@ private fun RecycleBinPrintRow(
                     .padding(4.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(File(print.imagePath))
-                        .crossfade(true)
-                        .build(),
+                RamCachedThumbnail(
+                    imagePath = print.imagePath,
                     contentDescription = "Deleted print taken with ${print.filmPackName}",
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
@@ -1508,16 +1692,46 @@ private fun RecycleBinPrintRow(
     }
 }
 
+@Composable
+private fun RamCachedThumbnail(
+    imagePath: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    // Synchronous O(1) RAM lookup avoids any blank-card flash during fast 60–120 fps scrolling
+    var imageBitmap by remember(imagePath) {
+        mutableStateOf(GalleryThumbnailCache.getIfCached(imagePath))
+    }
+
+    LaunchedEffect(imagePath) {
+        if (imageBitmap == null) {
+            imageBitmap = GalleryThumbnailCache.loadOrGet(imagePath)
+        }
+    }
+
+    val currentBitmap = imageBitmap
+    if (currentBitmap != null) {
+        Image(
+            bitmap = currentBitmap,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        Box(modifier = modifier.background(CameraBodyDark))
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryPolaroidTile(
     print: PrintEntity,
+    tileWidthDp: Dp,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val context = LocalContext.current
     val palette = LocalRetCamPalette.current
     val aspectFormat = print.resolvedAspectFormat
     val isPhotoBooth = aspectFormat == AspectFormat.PHOTO_BOOTH_STRIP
@@ -1525,18 +1739,36 @@ private fun GalleryPolaroidTile(
         val label = if (isPhotoBooth) "PHOTO BOOTH" else print.filmPackName.uppercase(Locale.US)
         "$label • ${formatGalleryCaptionDate(print.createdAt)}"
     }
+    val margin = remember(tileWidthDp, aspectFormat) {
+        val effectiveCardW = if (isPhotoBooth) {
+            tileWidthDp * (aspectFormat.frameAspectRatio / POLAROID_ASPECT_RATIO)
+        } else {
+            tileWidthDp
+        }
+        (effectiveCardW * aspectFormat.sideMarginRatio).coerceIn(3.dp, 14.dp)
+    }
     val tileScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.96f else 1f,
+        targetValue = if (isSelected) 0.955f else 1f,
         animationSpec = spring(
-            dampingRatio = 0.78f,
+            dampingRatio = 0.76f,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "gallery_tile_scale"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) palette.settingsAccent else Color(0xFFDFDAD0),
-        animationSpec = tween(durationMillis = 150),
+        targetValue = if (isSelected) palette.settingsAccent else PolaroidDefaultBorderColor,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "gallery_tile_border"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.5.dp else 0.75.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "gallery_tile_border_w"
+    )
+    val selectedOverlayAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 0.14f else 0f,
+        animationSpec = tween(durationMillis = 150),
+        label = "gallery_tile_overlay_alpha"
     )
 
     Box(
@@ -1555,7 +1787,11 @@ private fun GalleryPolaroidTile(
             },
         contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(
+        // Lightweight elevation (2.5dp) and no per-item BoxWithConstraints subcomposition for 120fps scrolling
+        Surface(
+            shape = PolaroidCardShape,
+            color = PolaroidPaper,
+            shadowElevation = if (palette.isDark) 3.dp else 2.5.dp,
             modifier = Modifier
                 .then(
                     if (isPhotoBooth) {
@@ -1568,18 +1804,10 @@ private fun GalleryPolaroidTile(
                             .aspectRatio(aspectFormat.frameAspectRatio)
                     }
                 )
-                .shadow(
-                    elevation = if (palette.isDark) 10.dp else 7.dp,
-                    shape = RoundedCornerShape(2.dp),
-                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.22f),
-                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.25f)
-                )
-                .clip(RoundedCornerShape(2.dp))
-                .background(Brush.linearGradient(listOf(PolaroidPaper, PolaroidPaperBottom)))
                 .border(
-                    width = if (isSelected) 2.5.dp else 0.75.dp,
+                    width = borderWidth,
                     color = borderColor,
-                    shape = RoundedCornerShape(2.dp)
+                    shape = PolaroidCardShape
                 )
                 .combinedClickable(
                     onClick = onClick,
@@ -1587,75 +1815,92 @@ private fun GalleryPolaroidTile(
                 )
                 .testTag("gallery_print_card_${print.id}")
         ) {
-            val margin = maxWidth * aspectFormat.sideMarginRatio
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        start = margin,
-                        end = margin,
-                        top = margin,
-                        bottom = if (isPhotoBooth) 2.dp else margin * 0.55f
-                    )
+                    .background(PolaroidPaperBrush)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(aspectFormat.photoAspectRatio)
-                        .background(CameraBodyDark)
-                        .border(0.5.dp, Color(0xFFD0CBC0))
-                ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(File(print.imagePath))
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Instant print taken with ${print.filmPackName}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(top = if (isPhotoBooth) 2.dp else 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = captionText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = if (isPhotoBooth) 6.sp else 9.5.sp,
-                        lineHeight = if (isPhotoBooth) 7.5.sp else 12.sp,
-                        letterSpacing = if (isPhotoBooth) 0.2.sp else 0.45.sp,
-                        color = HandwritingInk,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            if (isSelected) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(palette.settingsAccent.copy(alpha = 0.14f))
-                )
-            }
+                        .padding(
+                            start = margin,
+                            end = margin,
+                            top = margin,
+                            bottom = if (isPhotoBooth) 2.dp else margin * 0.55f
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(aspectFormat.photoAspectRatio)
+                            .background(CameraBodyDark)
+                            .border(0.5.dp, PolaroidPhotoBorderColor)
+                    ) {
+                        RamCachedThumbnail(
+                            imagePath = print.imagePath,
+                            contentDescription = "Instant print taken with ${print.filmPackName}",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-            if (isMultiSelectMode) {
-                SelectionCheckBadge(
-                    isSelected = isSelected,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(top = if (isPhotoBooth) 2.dp else 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = captionText,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = if (isPhotoBooth) 6.sp else 9.5.sp,
+                            lineHeight = if (isPhotoBooth) 7.5.sp else 12.sp,
+                            letterSpacing = if (isPhotoBooth) 0.2.sp else 0.45.sp,
+                            color = HandwritingInk,
+                            textAlign = if (isPhotoBooth) TextAlign.Center else TextAlign.Start,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isPhotoBooth) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.settingsAccent)
+                            )
+                        }
+                    }
+                }
+
+                if (selectedOverlayAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(palette.settingsAccent.copy(alpha = selectedOverlayAlpha))
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isMultiSelectMode,
+                    enter = fadeIn(tween(140)) + scaleIn(
+                        initialScale = 0.65f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+                    ),
+                    exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.65f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .testTag("gallery_select_badge_${print.id}")
-                )
+                ) {
+                    SelectionCheckBadge(
+                        isSelected = isSelected,
+                        modifier = Modifier.testTag("gallery_select_badge_${print.id}")
+                    )
+                }
             }
         }
     }
@@ -1758,6 +2003,6 @@ private fun EmptyGalleryState(
 }
 
 private fun formatGalleryCaptionDate(timestamp: Long): String {
-    val sdf = SimpleDateFormat("dd MMM", Locale.US)
-    return sdf.format(Date(timestamp)).uppercase(Locale.US)
+    val formatter = GalleryCaptionDateFormatter.get() ?: SimpleDateFormat("dd MMM", Locale.US)
+    return formatter.format(Date(timestamp)).uppercase(Locale.US)
 }

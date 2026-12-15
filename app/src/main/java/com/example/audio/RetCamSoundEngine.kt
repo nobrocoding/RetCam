@@ -153,9 +153,14 @@ class RetCamSoundEngine(context: Context) {
         }
     }
 
-    /** Ultra-subtle precision dial detent tick for zoom tick-bar dragging and pinch notches. */
+    @Volatile private var lastZoomTickMs: Long = 0L
+
+    /** Ultra-subtle precision dial detent tick for zoom dial dragging and pinch notches. */
     fun playZoomDetentTick(normalizedZoom: Float = 0.5f) {
         if (!shouldPlaySound()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastZoomTickMs < 36L) return
+        lastZoomTickMs = now
         if (detentTickLoaded && detentTickSoundId != 0) {
             // Subtle pitch lift as zoom increases (0.94x at 1x -> 1.14x at 8x)
             val rate = (0.94f + normalizedZoom.coerceIn(0f, 1f) * 0.20f)

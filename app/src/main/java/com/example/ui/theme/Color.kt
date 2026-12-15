@@ -51,16 +51,20 @@ val SettingsStripeYellow = Color(0xFFF1CA43)
 val SettingsStripeTeal = Color(0xFF339AB2)
 
 // Settings screen Light & Dark tactile hardware tokens
-val SettingsAccentOrange = Color(0xFFEB732E)
-val SettingsAccentOrangeDark = Color(0xFFF27D38)
+val RetCamOffWhite = Color(0xFFF8F7F4)
+val RetCamWarmAmber = Color(0xFFE87A3E)
+val RetCamShutterRed = Color(0xFFE53935)
 
-val SettingsBgLight = Color(0xFFF3EFE4)
-val SettingsHeaderLight = Color(0xFFF8F6F0)
-val SettingsCardLight = Color(0xFFFAF8F3)
-val SettingsWellLight = Color(0xFFEEEAE0)
-val SettingsChipBgLight = Color(0xFFF2EFE5)
-val SettingsBorderLight = Color(0xFFDFDAD0)
-val SettingsDividerLight = Color(0xFFE3DFD4)
+val SettingsAccentOrange = RetCamWarmAmber
+val SettingsAccentOrangeDark = Color(0xFFF0874B)
+
+val SettingsBgLight = RetCamOffWhite
+val SettingsHeaderLight = RetCamOffWhite
+val SettingsCardLight = Color(0xFFFCFBF8)
+val SettingsWellLight = Color(0xFFEAE8E2)
+val SettingsChipBgLight = Color(0xFFF3F1EC)
+val SettingsBorderLight = Color(0xFFDFDDD6)
+val SettingsDividerLight = Color(0xFFE6E4DE)
 val SettingsInkLight = Color(0xFF1F1E1B)
 val SettingsMutedInkLight = Color(0xFF59554C)
 val SettingsSwitchOffTrackLight = Color(0xFFE5E1D6)

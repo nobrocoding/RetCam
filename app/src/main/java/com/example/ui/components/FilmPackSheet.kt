@@ -4,12 +4,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,6 +28,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +106,11 @@ import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RetCamOffWhite
+import com.example.ui.theme.RetCamShutterRed
+import com.example.ui.theme.RetCamWarmAmber
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StripeGreen
 import com.example.ui.theme.StripePurple
 import com.example.ui.theme.StripeRed
@@ -222,6 +239,8 @@ fun FilmPackSheet(
     }
 
     val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
+    val sheetBgColor = if (palette.isDark) CameraBodyDark else RetCamOffWhite
     var activeTab by remember { mutableIntStateOf(0) }
     var focusedPackId by remember(selectedPackId, filmPacks) {
         mutableStateOf(
@@ -237,12 +256,14 @@ fun FilmPackSheet(
             }
         },
         sheetState = sheetState,
-        containerColor = colorScheme.background,
+        containerColor = sheetBgColor,
         contentColor = colorScheme.onBackground,
         dragHandle = {
             // Signature 4-color rainbow stripe flush at the very top edge + pull-down handle pill
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(sheetBgColor),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Column(
@@ -263,110 +284,257 @@ fun FilmPackSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 6.dp),
+                        .padding(top = 10.dp, bottom = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(width = 42.dp, height = 4.5.dp)
                             .clip(CircleShape)
-                            .background(colorScheme.outline)
+                            .background(colorScheme.outline.copy(alpha = 0.65f))
                     )
                 }
             }
         }
     ) {
-        Column(
+        val haptics = LocalHapticFeedback.current
+        LiquidGlassBackdropContainer(
+            backgroundColor = sheetBgColor,
+            isDark = palette.isDark,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 20.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.85f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
         ) {
-            // Bold geometric uppercase header matching RETCAM, SETTINGS, and GALLERY
-            val sheetHeaderTitle = if (activeTab == 0) {
-                stringResource(R.string.film_sheet_title).uppercase(Locale.US)
-            } else {
-                stringResource(R.string.film_tab_creator).uppercase(Locale.US)
-            }
-            Text(
-                text = sheetHeaderTitle,
-                fontFamily = DisplayHeaderFontFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 21.sp,
-                lineHeight = 25.sp,
-                letterSpacing = 1.4.sp,
-                color = colorScheme.onBackground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 20.dp)
-                    .testTag("film_sheet_header_title")
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Segmented Tabs: Film Packs | Film Pack Creator
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colorScheme.surfaceVariant)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp)
             ) {
-                SheetSegmentTab(
-                    label = stringResource(R.string.film_tab_packs),
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
+                // Header row: Bold geometric uppercase title on left + Circular Liquid Glass close button on right
+                val sheetHeaderTitle = if (activeTab == 0) {
+                    stringResource(R.string.film_sheet_title).uppercase(Locale.US)
+                } else {
+                    stringResource(R.string.film_sheet_title).uppercase(Locale.US)
+                }
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_film_packs")
-                )
-                SheetSegmentTab(
-                    label = stringResource(R.string.film_tab_creator),
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = sheetHeaderTitle,
+                        fontFamily = DisplayHeaderFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        lineHeight = 26.sp,
+                        letterSpacing = 1.2.sp,
+                        color = palette.settingsInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("film_sheet_header_title")
+                    )
+
+                    LiquidGlassCircleButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            animateDismiss()
+                        },
+                        size = 40.dp,
+                        shadowRadius = 8.dp,
+                        modifier = Modifier.testTag("film_sheet_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close Film Packs",
+                            tint = palette.settingsInk.copy(alpha = 0.80f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Apple / iOS-style Liquid Glass Sliding Segmented Tab Bar: Film Packs | Film Pack Creator
+                AppleSlidingSegmentedTabBar(
+                    leftLabel = stringResource(R.string.film_tab_packs),
+                    rightLabel = stringResource(R.string.film_tab_creator),
+                    selectedIndex = activeTab,
+                    onSelectIndex = { nextIndex ->
+                        if (nextIndex != activeTab) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeTab = nextIndex
+                        }
+                    },
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_film_pack_creator")
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
                 )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+            val builtInPacks = remember(filmPacks) {
+                filmPacks.filter { !it.id.startsWith("custom_") && !it.isPhotoBooth }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            if (activeTab == 0) {
-                FilmPacksEightShotContent(
-                    filmPacks = filmPacks,
-                    loadedPackId = selectedPackId,
-                    focusedPackId = focusedPackId,
-                    onFocusPack = { focusedPackId = it.id },
-                    onLoadPack = { pack ->
-                        animateDismiss {
-                            onSelectPack(pack)
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    val movingForward = targetState > initialState
+                    val enter = slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220),
+                        initialOffsetX = { fullWidth ->
+                            if (movingForward) fullWidth / 4 else -fullWidth / 4
                         }
-                    },
-                    onReloadPack = {
-                        animateDismiss {
-                            onReloadPack()
+                    ) + fadeIn(animationSpec = tween(durationMillis = 220))
+                    val exit = slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 220),
+                        targetOffsetX = { fullWidth ->
+                            if (movingForward) -fullWidth / 4 else fullWidth / 4
                         }
-                    },
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-            } else {
-                val builtInPacks = remember(filmPacks) {
-                    filmPacks.filter { !it.id.startsWith("custom_") && !it.isPhotoBooth }
+                    ) + fadeOut(animationSpec = tween(durationMillis = 220))
+                    (enter togetherWith exit).using(
+                        SizeTransform(
+                            clip = true,
+                            sizeAnimationSpec = { _, _ ->
+                                spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            }
+                        )
+                    )
+                },
+                label = "film_sheet_tab_content",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) { tab ->
+                if (tab == 0) {
+                    FilmPacksEightShotContent(
+                        filmPacks = filmPacks,
+                        loadedPackId = selectedPackId,
+                        focusedPackId = focusedPackId,
+                        onFocusPack = { focusedPackId = it.id },
+                        onLoadPack = { pack ->
+                            animateDismiss {
+                                onSelectPack(pack)
+                            }
+                        },
+                        onReloadPack = {
+                            animateDismiss {
+                                onReloadPack()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    FilmPackCreatorContent(
+                        builtInPacks = builtInPacks,
+                        onSaveAndLoad = { customPack ->
+                            animateDismiss {
+                                onCreateCustomPack(customPack)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                FilmPackCreatorContent(
-                    builtInPacks = builtInPacks,
-                    onSaveAndLoad = { customPack ->
-                        animateDismiss {
-                            onCreateCustomPack(customPack)
-                        }
-                    },
-                    modifier = Modifier.weight(1f, fill = false)
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleSlidingSegmentedTabBar(
+    leftLabel: String,
+    rightLabel: String,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    val trackBg = if (palette.isDark) {
+        Color(0xFF282A30).copy(alpha = 0.65f)
+    } else {
+        Color(0xFFE7E5DF).copy(alpha = 0.85f)
+    }
+    val trackBorder = if (palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFFD5D2CA).copy(alpha = 0.85f)
+    }
+    val activePillTint = if (palette.isDark) {
+        Color(0xFF42454E).copy(alpha = 0.78f)
+    } else {
+        Color(0xFFFFFFFF).copy(alpha = 0.90f)
+    }
+
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(trackBg)
+            .border(1.dp, trackBorder, CircleShape)
+            .padding(3.5.dp)
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val segmentWidth = maxWidth / 2f
+            val pillOffsetX by animateDpAsState(
+                targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "apple_segmented_pill_offset"
+            )
+
+            // Smoothly gliding Liquid Glass pill indicator behind the active tab
+            Box(
+                modifier = Modifier
+                    .offset(x = pillOffsetX)
+                    .width(segmentWidth)
+                    .fillMaxHeight()
+                    .retCamLiquidGlass(
+                        shape = CircleShape,
+                        tint = activePillTint,
+                        isDark = palette.isDark,
+                        blurRadius = 10.dp,
+                        refractionHeight = 6.dp,
+                        refractionAmount = 12.dp,
+                        shadowRadius = 7.dp,
+                        shadowAlpha = if (palette.isDark) 0.36f else 0.11f
+                    )
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                SheetSegmentTabLabel(
+                    label = leftLabel,
+                    selected = selectedIndex == 0,
+                    onClick = { onSelectIndex(0) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("tab_film_packs")
+                )
+                SheetSegmentTabLabel(
+                    label = rightLabel,
+                    selected = selectedIndex == 1,
+                    onClick = { onSelectIndex(1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("tab_film_pack_creator")
                 )
             }
         }
@@ -374,30 +542,39 @@ fun FilmPackSheet(
 }
 
 @Composable
-private fun SheetSegmentTab(
+private fun SheetSegmentTabLabel(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val textColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 180),
+        label = "segmented_tab_label_color"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) colorScheme.surface else Color.Transparent)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(9.5.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
-            color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 9.dp, horizontal = 8.dp)
+                .padding(horizontal = 8.dp)
         )
     }
 }
@@ -609,75 +786,105 @@ private fun FilmPacksEightShotContent(
         )
 
         if (!isFocusedLoaded) {
-            Button(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLoadPack(focusedPack)
-                },
-                interactionSource = ctaInteraction,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LoadedBadgeYellow,
-                    contentColor = CameraBodyDark
-                ),
-                shape = RoundedCornerShape(50),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .height(48.dp)
+                    .height(50.dp)
                     .graphicsLayer {
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
+                    .retCamLiquidGlass(
+                        shape = CircleShape,
+                        tint = RetCamWarmAmber.copy(alpha = 0.90f),
+                        isDark = false,
+                        accentRimColor = RetCamWarmAmber,
+                        blurRadius = 12.dp,
+                        refractionHeight = 8.dp,
+                        refractionAmount = 16.dp,
+                        shadowRadius = 10.dp,
+                        shadowAlpha = 0.26f,
+                        highlightAlpha = 0.65f
+                    )
+                    .clickable(
+                        interactionSource = ctaInteraction,
+                        indication = null,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLoadPack(focusedPack)
+                        }
+                    )
                     .testTag("load_film_pack_button")
             ) {
                 Text(
                     text = "${stringResource(R.string.load_film_cta)} · ${focusedPack.defaultShotCount} ${if (focusedPack.isPhotoBooth) "STRIPS" else "SHOTS"}",
-                    style = MaterialTheme.typography.labelLarge,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.4.sp,
+                    letterSpacing = 0.3.sp,
+                    color = PureWhite,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         } else {
-            OutlinedButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onReloadPack()
-                },
-                interactionSource = ctaInteraction,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = colorScheme.surface,
-                    contentColor = palette.accentAmber
-                ),
-                border = BorderStroke(1.5.dp, LoadedBadgeYellow.copy(alpha = 0.85f)),
-                shape = RoundedCornerShape(50),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .height(48.dp)
+                    .height(50.dp)
                     .graphicsLayer {
                         scaleX = ctaScale
                         scaleY = ctaScale
                     }
+                    .retCamLiquidGlass(
+                        shape = CircleShape,
+                        tint = RetCamShutterRed.copy(alpha = 0.90f),
+                        isDark = false,
+                        accentRimColor = RetCamShutterRed,
+                        blurRadius = 12.dp,
+                        refractionHeight = 8.dp,
+                        refractionAmount = 16.dp,
+                        shadowRadius = 10.dp,
+                        shadowAlpha = 0.30f,
+                        highlightAlpha = 0.65f
+                    )
+                    .clickable(
+                        interactionSource = ctaInteraction,
+                        indication = null,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onReloadPack()
+                        }
+                    )
                     .testTag("reload_film_pack_button")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${stringResource(R.string.reload_film_cta)} · ${focusedPack.defaultShotCount}/${focusedPack.defaultShotCount}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.4.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = PureWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "${stringResource(R.string.reload_film_cta)} · ${focusedPack.defaultShotCount}/${focusedPack.defaultShotCount}",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                        color = PureWhite,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -807,16 +1014,24 @@ internal fun HorizontalPolaroidSamplePreview(
                     )
                 }
 
-                // Crisp yellow "LOADED" pill badge in top-right when viewing the active film pack
+                // Glossy amber Liquid Glass "LOADED" pill badge in top-right when viewing the active film pack
                 if (isLoaded) {
-                    Surface(
-                        shape = CircleShape,
-                        color = LoadedBadgeYellow,
-                        shadowElevation = 3.dp,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
-                            .border(0.75.dp, CameraBodyDark.copy(alpha = 0.22f), CircleShape)
+                            .retCamLiquidGlass(
+                                shape = CircleShape,
+                                tint = RetCamWarmAmber.copy(alpha = 0.84f),
+                                isDark = false,
+                                accentRimColor = RetCamWarmAmber,
+                                blurRadius = 8.dp,
+                                refractionHeight = 5.dp,
+                                refractionAmount = 10.dp,
+                                shadowRadius = 6.dp,
+                                shadowAlpha = 0.24f
+                            )
                             .testTag("loaded_pack_badge")
                     ) {
                         Text(
@@ -826,7 +1041,7 @@ internal fun HorizontalPolaroidSamplePreview(
                             fontSize = 8.5.sp,
                             lineHeight = 11.sp,
                             letterSpacing = 0.9.sp,
-                            color = CameraBodyDark,
+                            color = PureWhite,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)

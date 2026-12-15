@@ -1,14 +1,28 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,10 +49,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,48 +184,73 @@ fun ProControlsPanel(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(tween(180)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(tween(140))
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                 ) {
-                    when (selectedTab) {
-                        ProControlTab.EXPOSURE -> ExposureTabContent(
-                            settings = settings,
-                            capabilities = capabilities,
-                            onUpdateSettings = onUpdateSettings
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                            (slideInHorizontally(tween(200)) { it / 5 * dir } + fadeIn(tween(170))) togetherWith
+                                (slideOutHorizontally(tween(170)) { -it / 5 * dir } + fadeOut(tween(130)))
+                        },
+                        label = "pro_controls_tab_transition"
+                    ) { tab ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when (tab) {
+                                ProControlTab.EXPOSURE -> ExposureTabContent(
+                                    settings = settings,
+                                    capabilities = capabilities,
+                                    onUpdateSettings = onUpdateSettings
+                                )
 
-                        ProControlTab.FOCUS -> FocusTabContent(
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings,
-                            onMfDraggingChanged = onMfDraggingChanged
-                        )
+                                ProControlTab.FOCUS -> FocusTabContent(
+                                    settings = settings,
+                                    onUpdateSettings = onUpdateSettings,
+                                    onMfDraggingChanged = onMfDraggingChanged
+                                )
 
-                        ProControlTab.COLOR -> WhiteBalanceTabContent(
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings
-                        )
+                                ProControlTab.COLOR -> WhiteBalanceTabContent(
+                                    settings = settings,
+                                    onUpdateSettings = onUpdateSettings
+                                )
 
-                        ProControlTab.ASSIST -> AssistTabContent(
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings
-                        )
+                                ProControlTab.ASSIST -> AssistTabContent(
+                                    settings = settings,
+                                    onUpdateSettings = onUpdateSettings
+                                )
 
-                        ProControlTab.CAPTURE -> CaptureTabContent(
-                            settings = settings,
-                            capabilities = capabilities,
-                            hasPresetC1 = hasPresetC1,
-                            hasPresetC2 = hasPresetC2,
-                            onUpdateSettings = onUpdateSettings,
-                            onSavePreset = onSavePreset,
-                            onLoadPreset = onLoadPreset,
-                            onResetPro = onResetPro
-                        )
+                                ProControlTab.CAPTURE -> CaptureTabContent(
+                                    settings = settings,
+                                    capabilities = capabilities,
+                                    hasPresetC1 = hasPresetC1,
+                                    hasPresetC2 = hasPresetC2,
+                                    onUpdateSettings = onUpdateSettings,
+                                    onSavePreset = onSavePreset,
+                                    onLoadPreset = onLoadPreset,
+                                    onResetPro = onResetPro
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -530,20 +572,33 @@ private fun CaptureTabContent(
             },
             testTag = "pro_intervalometer_toggle"
         )
-        if (settings.intervalometerEnabled) {
-            listOf(2, 3, 5, 10).forEach { sec ->
-                ProMiniChip(
-                    label = "${sec}s",
-                    selected = settings.intervalSeconds == sec,
-                    onClick = { onUpdateSettings { it.copy(intervalSeconds = sec) } }
-                )
-            }
-            listOf(3, 5, 10, 20).forEach { count ->
-                ProMiniChip(
-                    label = "${count}×",
-                    selected = settings.intervalShotCount == count,
-                    onClick = { onUpdateSettings { it.copy(intervalShotCount = count) } }
-                )
+        AnimatedVisibility(
+            visible = settings.intervalometerEnabled,
+            enter = fadeIn(tween(160)) + expandHorizontally(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+            )
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(2, 3, 5, 10).forEach { sec ->
+                    ProMiniChip(
+                        label = "${sec}s",
+                        selected = settings.intervalSeconds == sec,
+                        onClick = { onUpdateSettings { it.copy(intervalSeconds = sec) } }
+                    )
+                }
+                listOf(3, 5, 10, 20).forEach { count ->
+                    ProMiniChip(
+                        label = "${count}×",
+                        selected = settings.intervalShotCount == count,
+                        onClick = { onUpdateSettings { it.copy(intervalShotCount = count) } }
+                    )
+                }
             }
         }
     }
@@ -709,6 +764,11 @@ private fun ProTelemetryBadge(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
+    val valueColor by animateColorAsState(
+        targetValue = if (isManual) palette.accentAmber else colorScheme.onSurface,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "pro_telemetry_value_color"
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -726,7 +786,7 @@ private fun ProTelemetryBadge(
             fontFamily = JetBrainsMonoFontFamily,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isManual) palette.accentAmber else colorScheme.onSurface,
+            color = valueColor,
             maxLines = 1,
             softWrap = false
         )
@@ -743,13 +803,38 @@ private fun ProMiniChip(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+        label = "pro_mini_chip_scale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) palette.accentAmber else colorScheme.surfaceVariant,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "pro_mini_chip_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.onSecondary else colorScheme.onSurface,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "pro_mini_chip_text"
+    )
 
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (selected) palette.accentAmber else colorScheme.surfaceVariant,
+        color = containerColor,
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {
         Row(
@@ -771,7 +856,7 @@ private fun ProMiniChip(
                 fontSize = 9.5.sp,
                 lineHeight = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (selected) colorScheme.onSecondary else colorScheme.onSurface,
+                color = contentColor,
                 maxLines = 1,
                 softWrap = false
             )

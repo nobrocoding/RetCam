@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -115,7 +116,10 @@ import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PaperMutedInk
 import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RetCamWarmAmber
 import com.example.ui.theme.ShutterRed
+import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -488,7 +492,7 @@ private fun CreatorEntryOptionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -499,19 +503,30 @@ private fun CreatorEntryOptionCard(
         ),
         label = "creator_entry_card_scale"
     )
+    val colorScheme = MaterialTheme.colorScheme
+    val cardTint = if (palette.isDark) {
+        Color(0xFF26282E).copy(alpha = 0.76f)
+    } else {
+        Color(0xFFFCFBF8).copy(alpha = 0.80f)
+    }
 
-    Surface(
-        color = colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
-        shadowElevation = 3.dp,
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+            .retCamLiquidGlass(
+                shape = RoundedCornerShape(20.dp),
+                tint = cardTint,
+                isDark = palette.isDark,
+                blurRadius = 14.dp,
+                refractionHeight = 9.dp,
+                refractionAmount = 16.dp,
+                shadowRadius = 9.dp,
+                shadowAlpha = if (palette.isDark) 0.34f else 0.10f
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -995,262 +1010,312 @@ private fun CreatorEditorBody(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 2. Compact Parameter Pill Row (all 9 emulsion parameters + live values)
-            LazyRow(
-                state = paramRowState,
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("creator_param_pill_row")
-            ) {
-                itemsIndexed(params, key = { _, p -> p.id }) { idx, param ->
-                    val isSelected = param == selectedParam
-                    val paramVal = valueFor(param)
-                    val modified = param.isModifiedFrom(paramVal, baselineFor(param))
-                    CreatorParameterPill(
-                        label = param.label,
-                        formattedValue = param.formatValue(paramVal),
-                        isSelected = isSelected,
-                        isModified = modified,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectParam(param)
-                            scope.launch {
-                                paramRowState.animateScrollToItem((idx - 1).coerceAtLeast(0))
-                            }
-                        },
-                        modifier = Modifier.testTag("creator_param_pill_${param.id}")
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 3. Precision Readout + Tactile 3D Knurled/Ridged Metallic Dial Wheel
-            Surface(
-                color = colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
+            // 2. 3x3 Grid of Liquid Glass Parameter Pills (all 9 emulsion parameters visible at a glance)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 480.dp)
-                    .padding(horizontal = 20.dp)
-                    .border(1.dp, colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp)
+                    .testTag("creator_param_pill_row"),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                params.chunked(3).forEach { rowParams ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = selectedParam.label.uppercase(Locale.US),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = selectedParam.formatValue(activeValue),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
-                                color = palette.accentAmber,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.testTag("creator_active_param_value")
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (isActiveModified) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colorScheme.surfaceVariant)
-                                        .border(1.dp, colorScheme.outline.copy(alpha = 0.6f), CircleShape)
-                                        .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onUpdateParam(selectedParam, activeBaseline)
-                                            glPreviewView?.updateFilmPack(
-                                                packWithParamUpdated(selectedParam, activeBaseline)
-                                            )
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        .testTag("creator_reset_param_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Reset ${selectedParam.label}",
-                                        tint = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "RESET",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            val bwContainer by animateColorAsState(
-                                targetValue = if (isMonochrome) LoadedBadgeYellow else colorScheme.surfaceVariant,
-                                animationSpec = tween(150),
-                                label = "creator_bw_bg"
-                            )
-                            val bwContent by animateColorAsState(
-                                targetValue = if (isMonochrome) CameraBodyDark else colorScheme.onSurfaceVariant,
-                                animationSpec = tween(150),
-                                label = "creator_bw_fg"
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
+                        rowParams.forEach { param ->
+                            val isSelected = param == selectedParam
+                            val paramVal = valueFor(param)
+                            val modified = param.isModifiedFrom(paramVal, baselineFor(param))
+                            CreatorParameterPill(
+                                label = param.label,
+                                formattedValue = param.formatValue(paramVal),
+                                isSelected = isSelected,
+                                isModified = modified,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectParam(param)
+                                },
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(bwContainer)
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isMonochrome) LoadedBadgeYellow else colorScheme.outline.copy(alpha = 0.6f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleMonochrome()
-                                        glPreviewView?.updateFilmPack(
-                                            draftPack.copy(isMonochrome = !isMonochrome)
-                                        )
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    .testTag("creator_monochrome_toggle")
-                            ) {
-                                Text(
-                                    text = "B&W",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.7.sp,
-                                    color = bwContent,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                                    .weight(1f)
+                                    .testTag("creator_param_pill_${param.id}")
+                            )
                         }
                     }
-
-                    // Precision range ruler + center indicator above the metallic wheel
-                    CreatorDialScaleIndicator(
-                        value = activeValue,
-                        range = selectedParam.range,
-                        defaultValue = activeBaseline,
-                        accentColor = palette.accentAmber,
-                        trackColor = colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(14.dp)
-                    )
-
-                    // Tactile horizontal 3D knurled/ridged metallic dial wheel inside a recessed housing slot
-                    TactileRidgedMetallicDialWheel(
-                        value = activeValue,
-                        range = selectedParam.range,
-                        defaultValue = activeBaseline,
-                        detentStep = selectedParam.detentStep,
-                        wheelPhase = wheelPhase,
-                        onWheelPhaseChange = onWheelPhaseChange,
-                        onValueChange = { next ->
-                            // Push directly to the live GLSurfaceView on every drag frame (< 5ms)
-                            // with zero debounce, coroutine hop, or Bitmap re-allocation
-                            onUpdateParam(selectedParam, next)
-                            glPreviewView?.updateFilmPack(packWithParamUpdated(selectedParam, next))
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(74.dp)
-                            .testTag("creator_ridged_dial_wheel")
-                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 4. Pack Name field + Save & Load CTA
+            HorizontalDivider(
+                color = palette.settingsDivider,
+                thickness = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 3. Precision Readout + Tick-Mark Scale + Tactile 3D Knurled Metallic Dial Wheel
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 480.dp)
                     .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = selectedParam.label.uppercase(Locale.US),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.9.sp,
+                            color = palette.settingsMutedInk,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedParam.formatValue(activeValue),
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            color = palette.settingsAccent,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("creator_active_param_value")
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        if (isActiveModified) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .retCamLiquidGlass(
+                                        shape = CircleShape,
+                                        tint = if (palette.isDark) Color(0xFF2B2D33).copy(alpha = 0.72f)
+                                        else Color(0xFFFDFCFA).copy(alpha = 0.78f),
+                                        isDark = palette.isDark,
+                                        blurRadius = 8.dp,
+                                        refractionHeight = 5.dp,
+                                        refractionAmount = 10.dp,
+                                        shadowRadius = 4.dp
+                                    )
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateParam(selectedParam, activeBaseline)
+                                        glPreviewView?.updateFilmPack(
+                                            packWithParamUpdated(selectedParam, activeBaseline)
+                                        )
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .testTag("creator_reset_param_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Reset ${selectedParam.label}",
+                                    tint = palette.settingsMutedInk,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "RESET",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    color = palette.settingsMutedInk,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        val bwTint by animateColorAsState(
+                            targetValue = when {
+                                isMonochrome -> RetCamWarmAmber.copy(alpha = 0.88f)
+                                palette.isDark -> Color(0xFF2B2D33).copy(alpha = 0.72f)
+                                else -> Color(0xFFFDFCFA).copy(alpha = 0.78f)
+                            },
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            label = "creator_bw_bg"
+                        )
+                        val bwContent by animateColorAsState(
+                            targetValue = if (isMonochrome) PureWhite else palette.settingsMutedInk,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            label = "creator_bw_fg"
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .retCamLiquidGlass(
+                                    shape = CircleShape,
+                                    tint = bwTint,
+                                    isDark = if (isMonochrome) false else palette.isDark,
+                                    accentRimColor = if (isMonochrome) RetCamWarmAmber else null,
+                                    blurRadius = 8.dp,
+                                    refractionHeight = 5.dp,
+                                    refractionAmount = 10.dp,
+                                    shadowRadius = 4.dp
+                                )
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleMonochrome()
+                                    glPreviewView?.updateFilmPack(
+                                        draftPack.copy(isMonochrome = !isMonochrome)
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("creator_monochrome_toggle")
+                        ) {
+                            Text(
+                                text = "B&W",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp,
+                                color = bwContent,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                // Precision range ruler + warm amber center indicator above the metallic wheel
+                CreatorDialScaleIndicator(
+                    value = activeValue,
+                    range = selectedParam.range,
+                    defaultValue = activeBaseline,
+                    accentColor = RetCamWarmAmber,
+                    trackColor = palette.settingsMutedInk.copy(alpha = 0.42f),
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .height(14.dp)
+                )
+
+                // Tactile horizontal 3D knurled/ridged metallic dial wheel inside a recessed housing slot
+                TactileRidgedMetallicDialWheel(
+                    value = activeValue,
+                    range = selectedParam.range,
+                    defaultValue = activeBaseline,
+                    detentStep = selectedParam.detentStep,
+                    wheelPhase = wheelPhase,
+                    onWheelPhaseChange = onWheelPhaseChange,
+                    onValueChange = { next ->
+                        // Push directly to the live GLSurfaceView on every drag frame (< 5ms)
+                        // with zero debounce, coroutine hop, or Bitmap re-allocation
+                        onUpdateParam(selectedParam, next)
+                        glPreviewView?.updateFilmPack(packWithParamUpdated(selectedParam, next))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(66.dp)
+                        .testTag("creator_ridged_dial_wheel")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 4. Pack Name field + Liquid Glass "Save & Load" pill button
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = onNameChange,
                     label = { Text("Pack Name", style = MaterialTheme.typography.labelMedium) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accentAmber,
-                        unfocusedBorderColor = colorScheme.outline,
-                        focusedTextColor = colorScheme.onBackground,
-                        unfocusedTextColor = colorScheme.onBackground,
-                        focusedLabelColor = palette.accentAmber,
-                        unfocusedLabelColor = colorScheme.onSurfaceVariant
+                        focusedBorderColor = RetCamWarmAmber,
+                        unfocusedBorderColor = palette.settingsBorder,
+                        focusedTextColor = palette.settingsInk,
+                        unfocusedTextColor = palette.settingsInk,
+                        focusedLabelColor = RetCamWarmAmber,
+                        unfocusedLabelColor = palette.settingsMutedInk
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("creator_pack_name_input")
                 )
 
-                Button(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val pack = draftPack.copy(
-                            id = "custom_${System.currentTimeMillis()}",
-                            name = safeDisplayName
-                        )
-                        onSaveAndLoad(pack)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LoadedBadgeYellow,
-                        contentColor = CameraBodyDark
+                val saveInteraction = remember { MutableInteractionSource() }
+                val savePressed by saveInteraction.collectIsPressedAsState()
+                val saveScale by animateFloatAsState(
+                    targetValue = if (savePressed) 0.96f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessHigh
                     ),
-                    shape = RoundedCornerShape(50),
+                    label = "creator_save_btn_scale"
+                )
+                val saveTint = if (palette.isDark) {
+                    Color(0xFF2E3038).copy(alpha = 0.80f)
+                } else {
+                    Color(0xFFFDFCFA).copy(alpha = 0.84f)
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
+                        .graphicsLayer {
+                            scaleX = saveScale
+                            scaleY = saveScale
+                        }
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = saveTint,
+                            isDark = palette.isDark,
+                            blurRadius = 14.dp,
+                            refractionHeight = 8.dp,
+                            refractionAmount = 16.dp,
+                            shadowRadius = 10.dp,
+                            shadowAlpha = if (palette.isDark) 0.36f else 0.13f
+                        )
+                        .clickable(
+                            interactionSource = saveInteraction,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val pack = draftPack.copy(
+                                    id = "custom_${System.currentTimeMillis()}",
+                                    name = safeDisplayName
+                                )
+                                onSaveAndLoad(pack)
+                            }
+                        )
                         .testTag("creator_load_button")
                 ) {
                     Text(
-                        text = "LOAD CUSTOM PACK",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Save & Load",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
+                        letterSpacing = 0.3.sp,
+                        color = palette.settingsInk
                     )
                 }
             }
@@ -1659,82 +1724,106 @@ private fun CreatorParameterPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) LoadedBadgeYellow else colorScheme.surface,
-        animationSpec = tween(150),
-        label = "param_pill_bg"
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+        label = "param_pill_scale"
+    )
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            isSelected && palette.isDark -> Color(0xFF3E3024).copy(alpha = 0.84f)
+            isSelected -> Color(0xFFFCF0E3).copy(alpha = 0.86f)
+            palette.isDark -> Color(0xFF26282E).copy(alpha = 0.74f)
+            else -> Color(0xFFFDFCFA).copy(alpha = 0.80f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "param_pill_tint"
     )
     val labelColor by animateColorAsState(
-        targetValue = if (isSelected) CameraBodyDark else colorScheme.onBackground,
-        animationSpec = tween(150),
+        targetValue = when {
+            isSelected && palette.isDark -> Color(0xFFFFD8B8)
+            isSelected -> Color(0xFF6B4E35)
+            else -> palette.settingsMutedInk
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "param_pill_label"
     )
     val valueColor by animateColorAsState(
         targetValue = when {
-            isSelected -> CameraBodyDark.copy(alpha = 0.78f)
-            isModified -> palette.accentAmber
-            else -> colorScheme.onSurfaceVariant
+            isSelected -> palette.settingsInk
+            isModified -> RetCamWarmAmber
+            else -> palette.settingsInk
         },
-        animationSpec = tween(150),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "param_pill_val"
     )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> LoadedBadgeYellow
-            isModified -> palette.accentAmber.copy(alpha = 0.55f)
-            else -> colorScheme.outline.copy(alpha = 0.65f)
-        },
-        animationSpec = tween(150),
-        label = "param_pill_border"
-    )
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(containerColor)
-            .border(width = if (isSelected) 1.5.dp else 1.dp, color = borderColor, shape = RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (isModified && !isSelected) {
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(palette.accentAmber)
-                )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
             }
+            .retCamLiquidGlass(
+                shape = CircleShape,
+                tint = glassTint,
+                isDark = palette.isDark,
+                accentRimColor = if (isSelected) RetCamWarmAmber else if (isModified) RetCamWarmAmber.copy(alpha = 0.45f) else null,
+                blurRadius = 11.dp,
+                refractionHeight = 7.dp,
+                refractionAmount = 14.dp,
+                shadowRadius = if (isSelected) 9.dp else 7.dp,
+                shadowAlpha = if (isSelected) 0.16f else if (palette.isDark) 0.30f else 0.10f
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isSelected || isModified) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 2.dp)
+                    .size(if (isSelected) 7.5.dp else 5.5.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) RetCamWarmAmber else RetCamWarmAmber.copy(alpha = 0.72f))
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
             Text(
                 text = label,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 10.5.sp,
+                fontFamily = SpaceGroteskFontFamily,
+                fontSize = 11.sp,
                 lineHeight = 13.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = labelColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = formattedValue,
+                fontFamily = SpaceGroteskFontFamily,
+                fontSize = 14.5.sp,
+                lineHeight = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
                 maxLines = 1,
                 softWrap = false
             )
         }
-        Text(
-            text = formattedValue,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = valueColor,
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
@@ -1806,7 +1895,7 @@ private fun CreatorDialScaleIndicator(
  * and adjusts [value] across the expanded parameter range with crisp haptic detent ticks.
  */
 @Composable
-private fun TactileRidgedMetallicDialWheel(
+internal fun TactileRidgedMetallicDialWheel(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     defaultValue: Float,
@@ -1814,7 +1903,9 @@ private fun TactileRidgedMetallicDialWheel(
     wheelPhase: Float,
     onWheelPhaseChange: (Float) -> Unit,
     onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onDetentTick: ((Float) -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     val latestValue by rememberUpdatedState(value)
@@ -1824,16 +1915,22 @@ private fun TactileRidgedMetallicDialWheel(
     val latestPhase by rememberUpdatedState(wheelPhase)
     val latestOnPhaseChange by rememberUpdatedState(onWheelPhaseChange)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnDetentTick by rememberUpdatedState(onDetentTick)
+
+    val outerCorner = if (compact) 10.dp else 14.dp
+    val bezelPadH = if (compact) 4.dp else 8.dp
+    val bezelPadV = if (compact) 3.dp else 6.dp
+    val sweepMultiplier = 1.45f
 
     Box(
         modifier = modifier
             .shadow(
-                elevation = 2.dp,
-                shape = RoundedCornerShape(14.dp),
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.45f)
+                elevation = if (compact) 3.dp else 2.dp,
+                shape = RoundedCornerShape(outerCorner),
+                ambientColor = Color.Black.copy(alpha = 0.42f),
+                spotColor = Color.Black.copy(alpha = 0.50f)
             )
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(outerCorner))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1851,9 +1948,9 @@ private fun TactileRidgedMetallicDialWheel(
                         Color.Black.copy(alpha = 0.36f)
                     )
                 ),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(outerCorner)
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = bezelPadH, vertical = bezelPadV)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -1862,7 +1959,7 @@ private fun TactileRidgedMetallicDialWheel(
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(sweepMultiplier) {
                 var workingValue = latestValue
                 var workingPhase = latestPhase
                 var lastDetentIndex = (workingValue / latestDetentStep.coerceAtLeast(0.001f)).roundToInt()
@@ -1875,15 +1972,14 @@ private fun TactileRidgedMetallicDialWheel(
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        val widthPx = size.width.toFloat().coerceAtLeast(180f)
+                        val widthPx = size.width.toFloat().coerceAtLeast(140f)
                         val span = (latestRange.endInclusive - latestRange.start).coerceAtLeast(0.001f)
-                        // Balanced sweep sensitivity across wide 4x ranges: fine control + quick full-range rolls
-                        val deltaVal = (dragAmount / (widthPx * 1.45f)) * span
+                        val deltaVal = (dragAmount / (widthPx * sweepMultiplier)) * span
                         val nextVal = (workingValue + deltaVal)
                             .coerceIn(latestRange.start, latestRange.endInclusive)
 
                         val atBoundary = (nextVal == workingValue)
-                        workingPhase += if (atBoundary) dragAmount * 0.0045f else dragAmount * 0.0175f
+                        workingPhase += if (atBoundary) dragAmount * 0.0045f else dragAmount * 0.0195f
                         latestOnPhaseChange(workingPhase)
 
                         if (nextVal != workingValue) {
@@ -1893,6 +1989,9 @@ private fun TactileRidgedMetallicDialWheel(
                             if (detentIndex != lastDetentIndex) {
                                 lastDetentIndex = detentIndex
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestOnDetentTick?.invoke(
+                                    ((workingValue - latestRange.start) / span).coerceIn(0f, 1f)
+                                )
                             }
                             latestOnValueChange(workingValue)
                         }
@@ -1903,7 +2002,7 @@ private fun TactileRidgedMetallicDialWheel(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val slotCorner = 9.dp.toPx()
+            val slotCorner = (if (compact) 6.dp else 9.dp).toPx()
 
             drawRoundRect(
                 brush = Brush.verticalGradient(
@@ -1929,7 +2028,7 @@ private fun TactileRidgedMetallicDialWheel(
             }
 
             clipPath(slotPath) {
-                val drumInsetX = 4.dp.toPx()
+                val drumInsetX = (if (compact) 2.dp else 4.dp).toPx()
                 val drumLeft = drumInsetX
                 val drumRight = w - drumInsetX
                 val drumW = (drumRight - drumLeft).coerceAtLeast(1f)

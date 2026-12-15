@@ -1,11 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -221,6 +229,26 @@ fun ProCoreControlStrip(
                     val isSelected = control == selectedControl
                     val isAuto = settings.isCoreControlAuto(control)
                     val valueText = settings.formattedCoreValue(control)
+                    val labelColor by animateColorAsState(
+                        targetValue = if (isSelected) LedAmber else Color(0xFF96969E),
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                        label = "pro_col_label_${control.name}"
+                    )
+                    val valueColor by animateColorAsState(
+                        targetValue = when {
+                            isSelected && !isAuto -> PureWhite
+                            isSelected && isAuto -> LedAmber
+                            !isAuto -> PureWhite.copy(alpha = 0.92f)
+                            else -> Color(0xFFB5B5BD)
+                        },
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                        label = "pro_col_val_${control.name}"
+                    )
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (isSelected) 18.dp else 0.dp,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                        label = "pro_col_indicator_w_${control.name}"
+                    )
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,7 +273,7 @@ fun ProCoreControlStrip(
                             fontSize = labelFontSize,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             letterSpacing = if (isNarrow) 0.3.sp else 0.6.sp,
-                            color = if (isSelected) LedAmber else Color(0xFF96969E),
+                            color = labelColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -257,12 +285,7 @@ fun ProCoreControlStrip(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = valueFontSize,
                             fontWeight = FontWeight.Bold,
-                            color = when {
-                                isSelected && !isAuto -> PureWhite
-                                isSelected && isAuto -> LedAmber
-                                !isAuto -> PureWhite.copy(alpha = 0.92f)
-                                else -> Color(0xFFB5B5BD)
-                            },
+                            color = valueColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -271,16 +294,62 @@ fun ProCoreControlStrip(
                         Spacer(modifier = Modifier.height(2.dp))
                         Box(
                             modifier = Modifier
-                                .width(18.dp)
+                                .width(indicatorWidth)
                                 .height(2.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) LedAmber else Color.Transparent)
+                                .background(LedAmber)
                         )
                     }
                 }
             }
 
         // 2. Per-Setting AUTO pill + Fine Horizontal Precision Tick-Slider + Assists/Tools button
+        val autoInteraction = remember { MutableInteractionSource() }
+        val autoPressed by autoInteraction.collectIsPressedAsState()
+        val autoScale by animateFloatAsState(
+            targetValue = if (autoPressed) 0.93f else 1f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+            label = "pro_auto_scale"
+        )
+        val autoBg by animateColorAsState(
+            targetValue = if (isSelectedAuto) LedAmber else Color(0xFF2B2B30),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_auto_bg"
+        )
+        val autoBorder by animateColorAsState(
+            targetValue = if (isSelectedAuto) LedAmber else Color(0xFF42424A),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_auto_border"
+        )
+        val autoText by animateColorAsState(
+            targetValue = if (isSelectedAuto) Color(0xFF1A1A1C) else Color(0xFFD0D0D8),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_auto_text"
+        )
+
+        val toolsInteraction = remember { MutableInteractionSource() }
+        val toolsPressed by toolsInteraction.collectIsPressedAsState()
+        val toolsScale by animateFloatAsState(
+            targetValue = if (toolsPressed) 0.93f else 1f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+            label = "pro_tools_scale"
+        )
+        val toolsBg by animateColorAsState(
+            targetValue = if (hasActiveExtraAssist) Color(0xFF2F2A1F) else Color(0xFF2B2B30),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_tools_bg"
+        )
+        val toolsBorder by animateColorAsState(
+            targetValue = if (hasActiveExtraAssist) LedAmber.copy(alpha = 0.7f) else Color(0xFF42424A),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_tools_border"
+        )
+        val toolsTint by animateColorAsState(
+            targetValue = if (hasActiveExtraAssist) LedAmber else Color(0xFFD0D0D8),
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            label = "pro_tools_tint"
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -289,16 +358,23 @@ fun ProCoreControlStrip(
             // Independent per-setting AUTO toggle for the currently selected control
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (isSelectedAuto) LedAmber else Color(0xFF2B2B30),
+                color = autoBg,
                 modifier = Modifier
                     .height(30.dp)
+                    .graphicsLayer {
+                        scaleX = autoScale
+                        scaleY = autoScale
+                    }
                     .border(
                         width = 1.dp,
-                        color = if (isSelectedAuto) LedAmber else Color(0xFF42424A),
+                        color = autoBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable {
+                    .clickable(
+                        interactionSource = autoInteraction,
+                        indication = null
+                    ) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleAuto(selectedControl)
                     }
@@ -314,7 +390,7 @@ fun ProCoreControlStrip(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 0.6.sp,
-                        color = if (isSelectedAuto) Color(0xFF1A1A1C) else Color(0xFFD0D0D8),
+                        color = autoText,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -348,16 +424,23 @@ fun ProCoreControlStrip(
             // Compact Assists / Pro Tools trigger (Peaking, Level, Metering, Lock, Zebra, AEB/Intervalometer, LUTs)
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (hasActiveExtraAssist) Color(0xFF2F2A1F) else Color(0xFF2B2B30),
+                color = toolsBg,
                 modifier = Modifier
                     .height(30.dp)
+                    .graphicsLayer {
+                        scaleX = toolsScale
+                        scaleY = toolsScale
+                    }
                     .border(
                         width = 1.dp,
-                        color = if (hasActiveExtraAssist) LedAmber.copy(alpha = 0.7f) else Color(0xFF42424A),
+                        color = toolsBorder,
                         shape = RoundedCornerShape(6.dp)
                     )
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable {
+                    .clickable(
+                        interactionSource = toolsInteraction,
+                        indication = null
+                    ) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenProTools()
                     }
@@ -370,7 +453,7 @@ fun ProCoreControlStrip(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Pro mode assists and tools",
-                        tint = if (hasActiveExtraAssist) LedAmber else Color(0xFFD0D0D8),
+                        tint = toolsTint,
                         modifier = Modifier.size(16.dp)
                     )
                 }

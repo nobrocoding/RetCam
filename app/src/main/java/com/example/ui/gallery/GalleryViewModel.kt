@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CameraPrefs
 import com.example.data.local.CameraPrefsStore
+import com.example.data.local.GalleryThumbnailCache
 import com.example.data.local.PrintEntity
 import com.example.data.repository.PrintRepository
 import com.example.ui.components.ActionPopupState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,9 +43,31 @@ class GalleryViewModel(
     private val actionPopup = MutableStateFlow<ActionPopupState?>(null)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
             printRepository.purgeExpiredRecycleBin(retentionDays)
+        }
+        // Warm RAM thumbnail cache immediately on IO as soon as prints arrive from Room
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                printRepository.allPrints,
+                printRepository.deletedPrints
+            ) { active, deleted ->
+                buildList(active.size + deleted.size) {
+                    active.forEach { add(it.imagePath) }
+                    deleted.forEach { add(it.imagePath) }
+                }
+            }.collect { paths ->
+                GalleryThumbnailCache.preloadPaths(paths)
+            }
+        }
+    }
+
+    fun preloadThumbnails(prints: List<PrintEntity>) {
+        if (prints.isEmpty()) return
+        val paths = prints.map { it.imagePath }
+        viewModelScope.launch(Dispatchers.IO) {
+            GalleryThumbnailCache.preloadPaths(paths)
         }
     }
 
@@ -196,7 +220,8 @@ class GalleryViewModel(
     }
 
     fun deletePrintPermanently(print: PrintEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            GalleryThumbnailCache.evict(print.imagePath)
             printRepository.deletePermanently(print)
             showMessage("Print permanently deleted")
         }
@@ -206,7 +231,8 @@ class GalleryViewModel(
         if (prints.isEmpty()) return
         val count = prints.size
         val noun = if (count == 1) "print" else "prints"
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            prints.forEach { GalleryThumbnailCache.evict(it.imagePath) }
             printRepository.deletePrintsPermanently(prints)
             showMessage("Permanently deleted $count $noun")
             onCompleted()
@@ -214,7 +240,9 @@ class GalleryViewModel(
     }
 
     fun emptyRecycleBin() {
-        viewModelScope.launch {
+        val toEvict = uiState.value.deletedPrints.map { it.imagePath }
+        viewModelScope.launch(Dispatchers.IO) {
+            toEvict.forEach { GalleryThumbnailCache.evict(it) }
             printRepository.emptyRecycleBin()
             showMessage("Recycle Bin emptied")
         }

@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -91,15 +99,25 @@ fun ProViewfinderOverlays(
 
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Composition Guide (Rule of Thirds Grid)
-        if (proSettings.compositionOverlay == CompositionOverlay.RULE_OF_THIRDS) {
+        AnimatedVisibility(
+            visible = proSettings.compositionOverlay == CompositionOverlay.RULE_OF_THIRDS,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             CompositionGuideCanvas(
-                overlay = proSettings.compositionOverlay,
+                overlay = CompositionOverlay.RULE_OF_THIRDS,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
         // 2. Full-width Electronic Spirit Level Horizon Line (Pitch & Roll)
-        if (proSettings.showSpiritLevel) {
+        AnimatedVisibility(
+            visible = proSettings.showSpiritLevel,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             ElectronicSpiritLevelHorizon(
                 orientation = levelOrientation,
                 modifier = Modifier.fillMaxSize()
@@ -137,53 +155,63 @@ fun ProViewfinderOverlays(
         )
 
         // 9. Intervalometer / AEB Live Progress + Stop Control (cleared horizontally from top corner badges)
-        if (automationState != null) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.76f),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp, start = 62.dp, end = 66.dp)
-                    .border(1.dp, ShutterRed.copy(alpha = 0.9f), RoundedCornerShape(50))
-                    .testTag("pro_automation_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedVisibility(
+            visible = automationState != null,
+            enter = fadeIn(tween(160)) + scaleIn(
+                initialScale = 0.88f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+            ),
+            exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.88f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 10.dp, start = 62.dp, end = 66.dp)
+        ) {
+            automationState?.let { activeAutomation ->
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.76f),
+                    modifier = Modifier
+                        .border(1.dp, ShutterRed.copy(alpha = 0.9f), RoundedCornerShape(50))
+                        .testTag("pro_automation_banner")
                 ) {
-                    val countdownSuffix = if (automationState.nextShotCountdownSec > 0) {
-                        " · ${automationState.nextShotCountdownSec}s"
-                    } else {
-                        ""
-                    }
-                    Text(
-                        text = "${automationState.modeLabel} ${automationState.currentShot}/${automationState.totalShots}$countdownSuffix",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(ShutterRed)
-                            .clickable(onClick = onStopAutomation)
-                            .testTag("pro_automation_stop_button"),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "Stop capture sequence",
-                            tint = PureWhite,
-                            modifier = Modifier.size(13.dp)
+                        val countdownSuffix = if (activeAutomation.nextShotCountdownSec > 0) {
+                            " · ${activeAutomation.nextShotCountdownSec}s"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "${activeAutomation.modeLabel} ${activeAutomation.currentShot}/${activeAutomation.totalShots}$countdownSuffix",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(ShutterRed)
+                                .clickable(onClick = onStopAutomation)
+                                .testTag("pro_automation_stop_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = "Stop capture sequence",
+                                tint = PureWhite,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
             }

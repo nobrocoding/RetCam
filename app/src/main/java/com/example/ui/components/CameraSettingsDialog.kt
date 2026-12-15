@@ -15,13 +15,17 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,15 +52,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Theaters
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +80,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -93,6 +99,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.FilmPack
 import com.example.data.model.ThemeMode
+import com.example.ui.theme.DisplayHeaderFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PureWhite
@@ -144,10 +151,11 @@ fun CameraSettingsDialog(
 
     BackHandler(onBack = onDismiss)
 
-    Column(
+    LiquidGlassBackdropContainer(
+        backgroundColor = palette.settingsBackground,
+        isDark = palette.isDark,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.settingsBackground)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -155,19 +163,20 @@ fun CameraSettingsDialog(
             )
             .testTag("camera_settings_dialog")
     ) {
-        // 1. Top 4-color rainbow stripe spanning the status bar safe area
-        SettingsRainbowStripe()
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Top 4-color rainbow stripe spanning the status bar safe area
+            SettingsRainbowStripe()
 
-        // 2. Crisp top header bar with back arrow and centered geometric SETTINGS wordmark
-        SettingsHeaderBar(onBack = onDismiss)
+            // 2. Crisp top header bar with circular Liquid Glass back button and bold geometric SETTINGS header
+            SettingsHeaderBar(onBack = onDismiss)
 
-        // 3. Scrollable settings content constrained for tablets/foldables
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.TopCenter
-        ) {
+            // 3. Scrollable settings content constrained for tablets/foldables
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter
+            ) {
             LazyColumn(
                 contentPadding = PaddingValues(
                     start = 20.dp,
@@ -218,8 +227,18 @@ fun CameraSettingsDialog(
                         )
                         androidx.compose.animation.AnimatedVisibility(
                             visible = recycleBinEnabled,
-                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                            exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                            enter = fadeIn(tween(180)) + expandVertically(
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ),
+                            exit = fadeOut(tween(130)) + shrinkVertically(
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
                         ) {
                             RecycleBinRetentionSelectorRow(
                                 selectedDays = recycleBinRetentionDays,
@@ -283,6 +302,7 @@ fun CameraSettingsDialog(
                 }
             }
         }
+        }
     }
 }
 
@@ -315,52 +335,40 @@ private fun SettingsRainbowStripe() {
 @Composable
 private fun SettingsHeaderBar(onBack: () -> Unit) {
     val palette = LocalRetCamPalette.current
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.settingsHeader)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LiquidGlassCircleButton(
+            onClick = onBack,
+            size = 44.dp,
+            shadowRadius = 9.dp,
+            modifier = Modifier.testTag("settings_back_button")
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("settings_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.back_button_desc),
-                    tint = palette.settingsInk,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_settings_wordmark),
-                    contentDescription = stringResource(R.string.settings_title),
-                    contentScale = ContentScale.Fit,
-                    colorFilter = ColorFilter.tint(palette.settingsInk),
-                    modifier = Modifier
-                        .widthIn(max = 190.dp)
-                        .height(23.dp)
-                        .testTag("settings_header_wordmark")
-                )
-            }
-
-            // Equal-width right spacer keeps SETTINGS centered
-            Spacer(modifier = Modifier.size(48.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                contentDescription = stringResource(R.string.back_button_desc),
+                tint = palette.settingsInk,
+                modifier = Modifier.size(26.dp)
+            )
         }
-        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+
+        Text(
+            text = stringResource(R.string.settings_title).uppercase(Locale.US),
+            fontFamily = DisplayHeaderFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 23.sp,
+            lineHeight = 26.sp,
+            letterSpacing = 1.4.sp,
+            color = palette.settingsInk,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("settings_header_wordmark")
+        )
     }
 }
 
@@ -370,12 +378,12 @@ private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
         fontFamily = JetBrainsMonoFontFamily,
-        fontSize = 13.5.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 1.1.sp,
         lineHeight = 18.sp,
         color = palette.settingsMutedInk,
-        modifier = Modifier.padding(start = 2.dp)
+        modifier = Modifier.padding(start = 4.dp)
     )
 }
 
@@ -384,20 +392,11 @@ private fun SettingsElevatedCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val palette = LocalRetCamPalette.current
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        shape = shape,
-        color = palette.settingsCard,
-        shadowElevation = if (palette.isDark) 2.dp else 4.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .border(1.dp, palette.settingsBorder, shape)
-            .clip(shape)
+    LiquidGlassCard(
+        modifier = modifier,
+        cornerRadius = 22.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            content()
-        }
+        content()
     }
 }
 
@@ -406,7 +405,11 @@ private fun AppearanceSegmentedCard(
     selectedMode: ThemeMode,
     onSelectMode: (ThemeMode) -> Unit
 ) {
-    val palette = LocalRetCamPalette.current
+    val options = listOf(
+        Triple(ThemeMode.SYSTEM, stringResource(R.string.theme_mode_system), "theme_option_system"),
+        Triple(ThemeMode.DARK, stringResource(R.string.theme_mode_dark), "theme_option_dark"),
+        Triple(ThemeMode.LIGHT, stringResource(R.string.theme_mode_light), "theme_option_light")
+    )
 
     SettingsElevatedCard(modifier = Modifier.testTag("theme_mode_selector_card")) {
         Box(
@@ -414,95 +417,15 @@ private fun AppearanceSegmentedCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(palette.settingsWell)
-                    .border(1.dp, palette.settingsBorder, CircleShape)
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppearanceSegmentPill(
-                    label = stringResource(R.string.theme_mode_system),
-                    selected = selectedMode == ThemeMode.SYSTEM,
-                    onClick = { onSelectMode(ThemeMode.SYSTEM) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_system")
-                )
-                AppearanceSegmentPill(
-                    label = stringResource(R.string.theme_mode_dark),
-                    selected = selectedMode == ThemeMode.DARK,
-                    onClick = { onSelectMode(ThemeMode.DARK) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_dark")
-                )
-                AppearanceSegmentPill(
-                    label = stringResource(R.string.theme_mode_light),
-                    selected = selectedMode == ThemeMode.LIGHT,
-                    onClick = { onSelectMode(ThemeMode.LIGHT) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("theme_option_light")
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppearanceSegmentPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalRetCamPalette.current
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) palette.settingsAccent else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
-        label = "theme_pill_bg"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) PureWhite else palette.settingsInk,
-        animationSpec = tween(durationMillis = 180),
-        label = "theme_pill_text"
-    )
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .then(
-                if (selected) {
-                    Modifier.shadow(
-                        elevation = 3.dp,
-                        shape = CircleShape,
-                        ambientColor = palette.settingsAccent.copy(alpha = 0.4f),
-                        spotColor = palette.settingsAccent.copy(alpha = 0.4f)
-                    )
-                } else {
-                    Modifier
-                }
+            LiquidGlassSegmentedControl(
+                options = options,
+                selected = selectedMode,
+                onSelect = onSelectMode,
+                height = 46.dp,
+                fontSize = 14.sp,
+                useAmberPill = true
             )
-            .clip(CircleShape)
-            .background(bgColor)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = label,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 14.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            lineHeight = 18.sp,
-            color = textColor,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        }
     }
 }
 
@@ -511,85 +434,26 @@ private fun RecycleBinRetentionSelectorRow(
     selectedDays: Int,
     onSelectDays: (Int) -> Unit
 ) {
-    val palette = LocalRetCamPalette.current
     val options = listOf(
-        10 to stringResource(R.string.settings_retention_10_days),
-        30 to stringResource(R.string.settings_retention_30_days),
-        90 to stringResource(R.string.settings_retention_90_days)
+        Triple(10, stringResource(R.string.settings_retention_10_days), "recycle_retention_10"),
+        Triple(30, stringResource(R.string.settings_retention_30_days), "recycle_retention_30"),
+        Triple(90, stringResource(R.string.settings_retention_90_days), "recycle_retention_90")
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-            .testTag("recycle_bin_retention_selector"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp)
+            .testTag("recycle_bin_retention_selector")
     ) {
-        Text(
-            text = stringResource(R.string.settings_recycle_bin_retention_label),
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp,
-            color = palette.settingsMutedInk
+        LiquidGlassSegmentedControl(
+            options = options,
+            selected = selectedDays,
+            onSelect = onSelectDays,
+            height = 42.dp,
+            fontSize = 12.5.sp,
+            useAmberPill = true
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(palette.settingsWell)
-                .border(1.dp, palette.settingsBorder, CircleShape)
-                .padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            options.forEach { (days, label) ->
-                val isSelected = selectedDays == days
-                val bgColor by animateColorAsState(
-                    targetValue = if (isSelected) palette.settingsAccent else Color.Transparent,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "retention_pill_bg_$days"
-                )
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) PureWhite else palette.settingsInk,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "retention_pill_text_$days"
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp)
-                        .then(
-                            if (isSelected) {
-                                Modifier.shadow(
-                                    elevation = 2.dp,
-                                    shape = CircleShape,
-                                    ambientColor = palette.settingsAccent.copy(alpha = 0.4f),
-                                    spotColor = palette.settingsAccent.copy(alpha = 0.4f)
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clip(CircleShape)
-                        .background(bgColor)
-                        .clickable(role = Role.RadioButton) { onSelectDays(days) }
-                        .padding(horizontal = 6.dp, vertical = 8.dp)
-                        .testTag("recycle_retention_$days")
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        lineHeight = 16.sp,
-                        color = textColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -634,69 +498,7 @@ private fun SettingsSwitchRow(
 
 @Composable
 private fun TactilePillSwitch(checked: Boolean) {
-    val palette = LocalRetCamPalette.current
-    val trackWidth = 52.dp
-    val trackHeight = 30.dp
-
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) palette.settingsAccent else palette.settingsSwitchOffTrack,
-        animationSpec = tween(durationMillis = 180),
-        label = "switch_track_color"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (checked) palette.settingsAccent else palette.settingsSwitchOffBorder,
-        animationSpec = tween(durationMillis = 180),
-        label = "switch_border_color"
-    )
-    val thumbSize by animateDpAsState(
-        targetValue = if (checked) 22.dp else 18.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "switch_thumb_size"
-    )
-    val thumbOffsetX by animateDpAsState(
-        targetValue = if (checked) 25.dp else 5.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "switch_thumb_offset"
-    )
-    val thumbColor by animateColorAsState(
-        targetValue = if (checked) PureWhite else palette.settingsSwitchOffThumb,
-        animationSpec = tween(durationMillis = 180),
-        label = "switch_thumb_color"
-    )
-
-    Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = Modifier
-            .size(width = trackWidth, height = trackHeight)
-            .clip(CircleShape)
-            .background(trackColor)
-            .border(
-                width = if (checked) 1.dp else 1.8.dp,
-                color = borderColor,
-                shape = CircleShape
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffsetX)
-                .size(thumbSize)
-                .then(
-                    if (checked) {
-                        Modifier.shadow(elevation = 2.dp, shape = CircleShape)
-                    } else {
-                        Modifier
-                    }
-                )
-                .clip(CircleShape)
-                .background(thumbColor)
-        )
-    }
+    LiquidGlassPillSwitch(checked = checked)
 }
 
 @Composable
@@ -808,7 +610,14 @@ private fun FilmScrollerSettingsCard(
                         modifier = Modifier.weight(1f)
                     )
 
-                    if (visibleCount < allFilmPacks.size) {
+                    AnimatedVisibility(
+                        visible = visibleCount < allFilmPacks.size,
+                        enter = fadeIn(tween(150)) + scaleIn(
+                            initialScale = 0.9f,
+                            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)
+                        ),
+                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f)
+                    ) {
                         TextButton(
                             onClick = onShowAllFilmPacks,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -834,79 +643,190 @@ private fun FilmScrollerSettingsCard(
                     allFilmPacks.forEach { pack ->
                         val isVisible = pack.id !in hiddenFilmPackIds
                         val canToggleOff = visibleCount > 1 || !isVisible
-                        val itemShape = RoundedCornerShape(10.dp)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(itemShape)
-                                .background(
-                                    if (isVisible) palette.settingsWell
-                                    else palette.settingsWell.copy(alpha = 0.45f)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isVisible) palette.settingsBorder
-                                    else palette.settingsBorder.copy(alpha = 0.5f),
-                                    shape = itemShape
-                                )
-                                .clickable(enabled = canToggleOff) {
-                                    onToggleFilmPackVisibility(pack.id, !isVisible)
+                        FilmScrollerToggleRow(
+                            pack = pack,
+                            isVisible = isVisible,
+                            canToggleOff = canToggleOff,
+                            onToggle = { checked ->
+                                if (checked || canToggleOff) {
+                                    onToggleFilmPackVisibility(pack.id, checked)
                                 }
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-                                .testTag("film_scroller_item_${pack.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = pack.name,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    lineHeight = 18.sp,
-                                    color = if (isVisible) palette.settingsInk else palette.settingsMutedInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = pack.category.uppercase(Locale.US),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 12.sp,
-                                    letterSpacing = 0.5.sp,
-                                    color = palette.settingsMutedInk.copy(
-                                        alpha = if (isVisible) 0.9f else 0.55f
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
-
-                            Checkbox(
-                                checked = isVisible,
-                                enabled = canToggleOff,
-                                onCheckedChange = { checked ->
-                                    if (checked || canToggleOff) {
-                                        onToggleFilmPackVisibility(pack.id, checked)
-                                    }
-                                },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = palette.settingsAccent,
-                                    uncheckedColor = palette.settingsMutedInk,
-                                    checkmarkColor = PureWhite,
-                                    disabledCheckedColor = palette.settingsAccent.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.testTag("film_scroller_checkbox_${pack.id}")
-                            )
-                        }
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmScrollerToggleRow(
+    pack: FilmPack,
+    isVisible: Boolean,
+    canToggleOff: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    val palette = LocalRetCamPalette.current
+    val itemShape = RoundedCornerShape(10.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val rowScale by animateFloatAsState(
+        targetValue = if (isPressed && canToggleOff) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessHigh),
+        label = "film_scroller_row_scale"
+    )
+    val rowBg by animateColorAsState(
+        targetValue = if (isVisible) palette.settingsWell else palette.settingsWell.copy(alpha = 0.45f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "film_scroller_row_bg"
+    )
+    val rowBorder by animateColorAsState(
+        targetValue = if (isVisible) palette.settingsBorder else palette.settingsBorder.copy(alpha = 0.5f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "film_scroller_row_border"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isVisible) palette.settingsInk else palette.settingsMutedInk,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "film_scroller_title_color"
+    )
+    val subtitleAlpha by animateFloatAsState(
+        targetValue = if (isVisible) 0.9f else 0.55f,
+        animationSpec = tween(durationMillis = 160),
+        label = "film_scroller_subtitle_alpha"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = rowScale
+                scaleY = rowScale
+            }
+            .clip(itemShape)
+            .background(rowBg)
+            .border(width = 1.dp, color = rowBorder, shape = itemShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = canToggleOff,
+                role = Role.Checkbox
+            ) {
+                onToggle(!isVisible)
+            }
+            .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("film_scroller_item_${pack.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = pack.name,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 18.sp,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = pack.category.uppercase(Locale.US),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp,
+                letterSpacing = 0.5.sp,
+                color = palette.settingsMutedInk.copy(alpha = subtitleAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        SpringTactileCheckbox(
+            checked = isVisible,
+            enabled = canToggleOff,
+            modifier = Modifier.testTag("film_scroller_checkbox_${pack.id}")
+        )
+    }
+}
+
+@Composable
+private fun SpringTactileCheckbox(
+    checked: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    val fillColor by animateColorAsState(
+        targetValue = when {
+            checked && enabled -> palette.settingsAccent
+            checked && !enabled -> palette.settingsAccent.copy(alpha = 0.45f)
+            else -> Color.Transparent
+        },
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "spring_checkbox_fill"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            checked && enabled -> palette.settingsAccent
+            checked && !enabled -> palette.settingsAccent.copy(alpha = 0.45f)
+            else -> palette.settingsMutedInk
+        },
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "spring_checkbox_border"
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.4f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "spring_checkbox_scale"
+    )
+    val checkAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(durationMillis = 130),
+        label = "spring_checkbox_alpha"
+    )
+    val boxScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.94f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        label = "spring_checkbox_box_scale"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(36.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = boxScale
+                    scaleY = boxScale
+                }
+                .clip(RoundedCornerShape(6.dp))
+                .background(fillColor)
+                .border(1.8.dp, borderColor, RoundedCornerShape(6.dp))
+        ) {
+            if (checkAlpha > 0.01f) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = PureWhite,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .graphicsLayer {
+                            scaleX = checkScale
+                            scaleY = checkScale
+                            alpha = checkAlpha
+                        }
+                )
             }
         }
     }

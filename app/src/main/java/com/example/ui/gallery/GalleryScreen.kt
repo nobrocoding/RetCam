@@ -151,6 +151,7 @@ import com.example.ui.theme.StripeGreen
 import com.example.ui.theme.StripePurple
 import com.example.ui.theme.StripeRed
 import com.example.ui.theme.StripeYellow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -214,12 +215,19 @@ fun GalleryScreen(
         selectedPrintIds = selectedPrintIds + printId
     }
 
+    var isOpenSettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(280L)
+        isOpenSettled = true
+    }
+
     LaunchedEffect(uiState.isViewingRecycleBin) {
         exitMultiSelect()
     }
 
-    // Preload downsampled (~512px) thumbnails into RAM as soon as Gallery opens or list updates
-    LaunchedEffect(uiState.prints, uiState.deletedPrints) {
+    // Preload downsampled (~512px) thumbnails into RAM once the slide-in gesture animation settles
+    LaunchedEffect(isOpenSettled, uiState.prints, uiState.deletedPrints) {
+        if (!isOpenSettled) return@LaunchedEffect
         val allToWarm = if (uiState.isViewingRecycleBin) {
             uiState.deletedPrints + uiState.prints
         } else {
@@ -606,6 +614,7 @@ fun GalleryScreen(
                             retentionDays = uiState.recycleBinRetentionDays,
                             isMultiSelectMode = isMultiSelectMode,
                             selectedPrintIds = selectedPrintIds,
+                            allowDecode = isOpenSettled,
                             onToggleSelect = { togglePrintSelection(it.id) },
                             onLongClickSelect = { enterMultiSelectWith(it.id) },
                             onRestore = viewModel::restorePrint,
@@ -705,6 +714,7 @@ fun GalleryScreen(
                                                 tileWidthDp = approxTileWidthDp,
                                                 isMultiSelectMode = isMultiSelectMode,
                                                 isSelected = isSelected,
+                                                allowDecode = isOpenSettled,
                                                 onClick = {
                                                     if (isMultiSelectMode) {
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1367,6 +1377,7 @@ private fun RecycleBinSection(
     retentionDays: Int,
     isMultiSelectMode: Boolean,
     selectedPrintIds: Set<Long>,
+    allowDecode: Boolean,
     onToggleSelect: (PrintEntity) -> Unit,
     onLongClickSelect: (PrintEntity) -> Unit,
     onRestore: (PrintEntity) -> Unit,
@@ -1471,6 +1482,7 @@ private fun RecycleBinSection(
                         retentionDays = retentionDays,
                         isMultiSelectMode = isMultiSelectMode,
                         isSelected = isSelected,
+                        allowDecode = allowDecode,
                         onToggleSelect = { onToggleSelect(print) },
                         onLongClickSelect = { onLongClickSelect(print) },
                         onRestore = { onRestore(print) },
@@ -1489,6 +1501,7 @@ private fun RecycleBinPrintRow(
     retentionDays: Int,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    allowDecode: Boolean,
     onToggleSelect: () -> Unit,
     onLongClickSelect: () -> Unit,
     onRestore: () -> Unit,
@@ -1566,6 +1579,7 @@ private fun RecycleBinPrintRow(
                 RamCachedThumbnail(
                     imagePath = print.imagePath,
                     contentDescription = "Deleted print taken with ${print.filmPackName}",
+                    allowDecode = allowDecode,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
@@ -1696,6 +1710,7 @@ private fun RecycleBinPrintRow(
 private fun RamCachedThumbnail(
     imagePath: String,
     contentDescription: String,
+    allowDecode: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     // Synchronous O(1) RAM lookup avoids any blank-card flash during fast 60–120 fps scrolling
@@ -1703,14 +1718,25 @@ private fun RamCachedThumbnail(
         mutableStateOf(GalleryThumbnailCache.getIfCached(imagePath))
     }
 
-    LaunchedEffect(imagePath) {
-        if (imageBitmap == null) {
-            imageBitmap = GalleryThumbnailCache.loadOrGet(imagePath)
+    LaunchedEffect(imagePath, allowDecode) {
+        val existing = GalleryThumbnailCache.getIfCached(imagePath)
+        if (existing != null) {
+            imageBitmap = existing
+        } else if (allowDecode) {
+            val loaded = try {
+                GalleryThumbnailCache.loadOrGet(imagePath)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            imageBitmap = loaded
         }
     }
 
     val currentBitmap = imageBitmap
-    if (currentBitmap != null) {
+    val canDraw = currentBitmap != null && currentBitmap.width > 0 && currentBitmap.height > 0
+    if (canDraw && currentBitmap != null) {
         Image(
             bitmap = currentBitmap,
             contentDescription = contentDescription,
@@ -1729,6 +1755,7 @@ private fun GalleryPolaroidTile(
     tileWidthDp: Dp,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    allowDecode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1840,6 +1867,7 @@ private fun GalleryPolaroidTile(
                         RamCachedThumbnail(
                             imagePath = print.imagePath,
                             contentDescription = "Instant print taken with ${print.filmPackName}",
+                            allowDecode = allowDecode,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

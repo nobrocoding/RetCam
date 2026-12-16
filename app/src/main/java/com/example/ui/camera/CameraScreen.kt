@@ -100,6 +100,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -182,6 +183,7 @@ import com.example.sensor.SpiritLevelSensor
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.FilmCartridgeSwapOverlay
 import com.example.ui.components.FilmPackSheet
+import com.example.ui.components.FilmSamplePreviewCache
 import com.example.ui.components.FloatingActionPopupPill
 import com.example.ui.components.LiquidGlassBackdropContainer
 import com.example.ui.components.LiquidGlassCircleButton
@@ -470,6 +472,11 @@ fun CameraScreen(
     }
     LaunchedEffect(uiState.isSoundMuted) {
         soundEngine.isMuted = uiState.isSoundMuted
+    }
+    // Pre-warm Film Packs sample thumbnails & active film shader grading off main thread
+    LaunchedEffect(uiState.selectedFilmPack.id) {
+        delay(650L)
+        FilmSamplePreviewCache.warmUp(context, uiState.selectedFilmPack)
     }
 
     // Hardware Electronic Spirit Level (pitch & roll) active only when enabled in Pro Mode
@@ -885,143 +892,127 @@ fun CameraScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                // Normal Mode (PRO OFF): Active film stock name (+ Photo Booth MANUAL/AUTO switch only for Photo Booth)
-                AnimatedVisibility(
-                    visible = !uiState.proModeEnabled,
-                    enter = fadeIn(tween(150)) + expandVertically(tween(170)),
-                    exit = fadeOut(tween(120)) + shrinkVertically(tween(150)),
-                    modifier = Modifier.fillMaxWidth()
+                // Matte Dark Charcoal Margin Row Above Viewfinder:
+                // Active film stock label + Aspect Ratio badge (and Photo Booth MANUAL/AUTO toggle when active)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .pointerInput(Unit) {
-                                    val touchSlop = viewConfiguration.touchSlop
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        var totalDx = 0f
-                                        var totalDy = 0f
-                                        var horizontalLocked = false
-                                        var triggered = false
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val pressedCount = event.changes.count { it.pressed }
-                                            if (pressedCount == 0 || pressedCount >= 2) break
-                                            val change = event.changes.firstOrNull { it.id == down.id }
-                                                ?: event.changes.first()
-                                            if (!change.pressed) break
-                                            val delta = change.position - change.previousPosition
-                                            totalDx += delta.x
-                                            totalDy += delta.y
-                                            if (!horizontalLocked) {
-                                                val absX = abs(totalDx)
-                                                val absY = abs(totalDy)
-                                                if (absY > touchSlop && absY >= absX) {
-                                                    // Yield immediately so parent swipe-down/up handles vertical drags cleanly
-                                                    break
-                                                }
-                                                if (absX > touchSlop && absX > absY * 1.15f) {
-                                                    horizontalLocked = true
-                                                }
+                            .weight(1f, fill = false)
+                            .pointerInput(Unit) {
+                                val touchSlop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    var horizontalLocked = false
+                                    var triggered = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount == 0 || pressedCount >= 2) break
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.first()
+                                        if (!change.pressed) break
+                                        val delta = change.position - change.previousPosition
+                                        totalDx += delta.x
+                                        totalDy += delta.y
+                                        if (!horizontalLocked) {
+                                            val absX = abs(totalDx)
+                                            val absY = abs(totalDy)
+                                            if (absY > touchSlop && absY >= absX) {
+                                                break
                                             }
-                                            if (horizontalLocked) {
-                                                if (change.positionChanged()) change.consume()
-                                                if (!triggered && abs(totalDx) >= headerSwipeThresholdPx) {
-                                                    val dir = if (totalDx < 0f) 1 else -1
-                                                    latestCyclePack(dir)
-                                                    triggered = true
-                                                }
+                                            if (absX > touchSlop && absX > absY * 1.15f) {
+                                                horizontalLocked = true
+                                            }
+                                        }
+                                        if (horizontalLocked) {
+                                            if (change.positionChanged()) change.consume()
+                                            if (!triggered && abs(totalDx) >= headerSwipeThresholdPx) {
+                                                val dir = if (totalDx < 0f) 1 else -1
+                                                latestCyclePack(dir)
+                                                triggered = true
                                             }
                                         }
                                     }
                                 }
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.openFilmPackSheet()
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                .testTag("active_film_label_above_viewfinder"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AnimatedContent(
-                                targetState = uiState.selectedFilmPack,
-                                transitionSpec = {
-                                    val dir = if (lastPackSwipeDirection >= 0) 1 else -1
-                                    (slideInHorizontally(tween(180)) { dir * it / 3 } + fadeIn(tween(150)))
-                                        .togetherWith(
-                                            slideOutHorizontally(tween(160)) { -dir * it / 3 } + fadeOut(tween(120))
-                                        )
-                                },
-                                label = "active_film_label_transition"
-                            ) { pack ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (pack.isPhotoBooth) LedAmber else ShutterRed)
+                            }
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.openFilmPackSheet()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("active_film_label_above_viewfinder"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.selectedFilmPack,
+                            transitionSpec = {
+                                val dir = if (lastPackSwipeDirection >= 0) 1 else -1
+                                (slideInHorizontally(tween(180)) { dir * it / 3 } + fadeIn(tween(150)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(160)) { -dir * it / 3 } + fadeOut(tween(120))
                                     )
-                                    Text(
-                                        text = if (pack.isPhotoBooth) {
-                                            "PHOTO BOOTH"
-                                        } else {
-                                            pack.name.uppercase(Locale.US)
-                                        },
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 14.sp,
-                                        letterSpacing = 1.1.sp,
-                                        color = PolaroidPaper.copy(alpha = 0.90f),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            },
+                            label = "active_film_label_transition"
+                        ) { pack ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (pack.isPhotoBooth) LedAmber else ShutterRed)
+                                )
+                                Text(
+                                    text = if (pack.isPhotoBooth) {
+                                        "PHOTO BOOTH"
+                                    } else {
+                                        pack.name.uppercase(Locale.US)
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.sp,
+                                    letterSpacing = 1.1.sp,
+                                    color = PolaroidPaper.copy(alpha = 0.90f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-
-                        if (uiState.selectedFilmPack.isPhotoBooth) {
-                            Spacer(modifier = Modifier.width(10.dp))
-                            PhotoBoothModeTogglePill(
-                                isAutoMode = uiState.photoBoothAutoMode,
-                                enabled = !uiState.isCapturing && uiState.photoBoothSequence == null,
-                                onSelectAutoMode = { auto ->
-                                    if (auto != uiState.photoBoothAutoMode) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        soundEngine.playSwitchClick(pitch = if (auto) 1.06f else 0.96f)
-                                        viewModel.setPhotoBoothAutoMode(auto)
-                                    }
-                                }
-                            )
-                        }
                     }
-                }
 
-                // Pro Mode with Photo Booth active: single centered MANUAL/AUTO toggle above viewfinder
-                AnimatedVisibility(
-                    visible = uiState.proModeEnabled && uiState.selectedFilmPack.isPhotoBooth,
-                    enter = fadeIn(tween(150)) + expandVertically(tween(160)),
-                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                    // Aspect Ratio Indicator cleanly seated in the matte dark charcoal (#1E1E20) margin
+                    ViewfinderMarginAspectPill(
+                        label = if (uiState.selectedFilmPack.isPhotoBooth) {
+                            "1×4"
+                        } else {
+                            uiState.aspectFormat.shortLabel
+                        },
+                        isHighlighted = uiState.showFormatBadge,
+                        enabled = !uiState.selectedFilmPack.isPhotoBooth &&
+                            !uiState.isCapturing &&
+                            uiState.photoBoothSequence == null,
+                        onClick = {
+                            if (!uiState.selectedFilmPack.isPhotoBooth) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                soundEngine.playSwitchClick(pitch = 0.96f)
+                                viewModel.cycleAspectFormat()
+                            }
+                        }
+                    )
+
+                    if (uiState.selectedFilmPack.isPhotoBooth) {
                         PhotoBoothModeTogglePill(
                             isAutoMode = uiState.photoBoothAutoMode,
                             enabled = !uiState.isCapturing && uiState.photoBoothSequence == null,
@@ -1054,7 +1045,6 @@ fun CameraScreen(
 
                     RoundedSquareViewfinder(
                         hasCameraPermission = hasCameraPermission,
-                        aspectFormat = uiState.aspectFormat,
                         flashMode = uiState.flashMode,
                         showFlashBadge = uiState.showFlashBadge,
                         isPhotoBooth = uiState.selectedFilmPack.isPhotoBooth,
@@ -1067,7 +1057,6 @@ fun CameraScreen(
                         },
                         photoBoothSequence = uiState.photoBoothSequence,
                         filmSwapAnimation = uiState.filmSwapAnimation,
-                        showFormatBadge = uiState.showFormatBadge,
                         zoomRatio = uiState.zoomRatio,
                         shutterFlashVisible = uiState.shutterFlashVisible,
                         proModeEnabled = uiState.proModeEnabled,
@@ -1076,13 +1065,6 @@ fun CameraScreen(
                         levelOrientation = uiState.levelOrientation,
                         focusLoupeActive = uiState.isMfDragging,
                         proAutomationState = uiState.proAutomationState,
-                        onCycleAspect = {
-                            if (!uiState.selectedFilmPack.isPhotoBooth) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                soundEngine.playSwitchClick(pitch = 0.96f)
-                                viewModel.cycleAspectFormat()
-                            }
-                        },
                         onCycleFocusMode = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             soundEngine.playSwitchClick(pitch = 1.04f)
@@ -2216,9 +2198,74 @@ private data class FocusTapIndicator(
 )
 
 @Composable
+private fun ViewfinderMarginAspectPill(
+    label: String,
+    isHighlighted: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            LedAmber.copy(alpha = 0.22f)
+        } else {
+            Color.White.copy(alpha = 0.08f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "margin_aspect_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            LedAmber.copy(alpha = 0.85f)
+        } else {
+            Color.White.copy(alpha = 0.22f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "margin_aspect_border"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isHighlighted) LedAmber else PolaroidPaper.copy(alpha = 0.88f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "margin_aspect_text"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .testTag("active_aspect_badge")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(bgColor)
+                .border(0.85.dp, borderColor, CircleShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                letterSpacing = 0.6.sp,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
 private fun RoundedSquareViewfinder(
     hasCameraPermission: Boolean,
-    aspectFormat: AspectFormat,
     flashMode: FlashMode,
     showFlashBadge: Boolean,
     isPhotoBooth: Boolean,
@@ -2227,7 +2274,6 @@ private fun RoundedSquareViewfinder(
     onClearManualPhotoBooth: () -> Unit,
     photoBoothSequence: PhotoBoothSequenceState?,
     filmSwapAnimation: FilmSwapAnimationState?,
-    showFormatBadge: Boolean,
     zoomRatio: Float,
     shutterFlashVisible: Boolean,
     proModeEnabled: Boolean,
@@ -2236,7 +2282,6 @@ private fun RoundedSquareViewfinder(
     levelOrientation: LevelOrientation,
     focusLoupeActive: Boolean,
     proAutomationState: ProAutomationState?,
-    onCycleAspect: () -> Unit,
     onCycleFocusMode: () -> Unit,
     onCyclePhysicalLens: () -> Unit,
     onUpdateSpotMeter: (Float, Float) -> Unit,
@@ -2513,7 +2558,7 @@ private fun RoundedSquareViewfinder(
                 )
             }
 
-            // Live Pro Mode HUD Overlays (Guides, Green Spirit Level, 1:1 / AF-S / mm badges, Spot Reticle, Lock, Loupe, AEB/Interval)
+            // Live Pro Mode HUD Overlays (Guides, Green Spirit Level, AF-S / mm badges, AEB/Interval)
             AnimatedVisibility(
                 visible = proModeEnabled && photoBoothSequence == null && filmSwapAnimation == null,
                 enter = fadeIn(tween(180)),
@@ -2521,14 +2566,12 @@ private fun RoundedSquareViewfinder(
                 modifier = Modifier.fillMaxSize()
             ) {
                 ProViewfinderOverlays(
-                    aspectFormat = aspectFormat,
                     zoomRatio = zoomRatio,
                     proSettings = proSettings,
                     capabilities = proCapabilities,
                     levelOrientation = levelOrientation,
                     focusLoupeActive = focusLoupeActive,
                     automationState = proAutomationState,
-                    onCycleAspect = onCycleAspect,
                     onCycleFocusMode = onCycleFocusMode,
                     onCyclePhysicalLens = onCyclePhysicalLens,
                     onUpdateSpotMeter = onUpdateSpotMeter,
@@ -2537,15 +2580,15 @@ private fun RoundedSquareViewfinder(
                 )
             }
 
-            // Transient flash mode or aspect ratio feedback pill (offset cleanly below Pro corner badges so they never collide)
-            val topPillText = when {
-                showFlashBadge -> when (flashMode) {
+            // Transient flash mode feedback pill (aspect ratio badge lives cleanly in #1E1E20 margin above viewfinder)
+            val topPillText = if (showFlashBadge) {
+                when (flashMode) {
                     FlashMode.ON -> "FLASH ON"
                     FlashMode.AUTO -> "FLASH AUTO"
                     FlashMode.OFF -> "FLASH OFF"
                 }
-                showFormatBadge -> "${aspectFormat.shortLabel} · ${aspectFormat.displayName}"
-                else -> null
+            } else {
+                null
             }
             val topCenterPillTopPad = if (proModeEnabled) 44.dp else 12.dp
             androidx.compose.animation.AnimatedVisibility(
@@ -2559,14 +2602,14 @@ private fun RoundedSquareViewfinder(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = Color.Black.copy(alpha = 0.64f),
-                    modifier = Modifier.testTag("active_aspect_badge")
+                    modifier = Modifier.testTag("active_flash_badge")
                 ) {
                     Text(
                         text = topPillText.orEmpty(),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (showFlashBadge && flashMode == FlashMode.ON) LedAmber else PureWhite,
+                        color = if (flashMode == FlashMode.ON) LedAmber else PureWhite,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -3633,10 +3676,11 @@ private fun EjectionDevelopScreen(
     )
     val percent = (smoothProgress * 100f).roundToInt().coerceIn(0, 100)
 
-    Column(
+    LiquidGlassBackdropContainer(
+        backgroundColor = colorScheme.background,
+        isDark = palette.isDark,
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background)
             .pointerInput(state.sessionKey) {
                 detectVerticalDragGestures(
                     onVerticalDrag = { change, dragAmount ->
@@ -3673,6 +3717,7 @@ private fun EjectionDevelopScreen(
             }
             .testTag("ejection_overlay")
     ) {
+        Column(modifier = Modifier.fillMaxSize()) {
         // Top rounded header with "Back to camera"
         Surface(
             color = palette.headerSurface,
@@ -3855,6 +3900,7 @@ private fun EjectionDevelopScreen(
                     )
                 }
             }
+        }
         }
     }
 

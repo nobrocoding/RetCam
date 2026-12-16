@@ -910,10 +910,14 @@ private fun CreatorEditorBody(
         )
     }
 
-    // Load the 3 embedded base samples once and upload them once to GPU texture memory
-    var baseSamples by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    // Load the 3 embedded base samples once (or hit RAM cache if pre-warmed) and upload to GPU
+    var baseSamples by remember {
+        mutableStateOf(FilmSamplePreviewCache.getBaseSamplesIfCached().orEmpty())
+    }
     LaunchedEffect(Unit) {
-        baseSamples = FilmSamplePreviewCache.getBaseSamples(context)
+        if (baseSamples.size < 3) {
+            baseSamples = FilmSamplePreviewCache.getBaseSamples(context)
+        }
     }
 
     fun packWithParamUpdated(param: CreatorParam, rawValue: Float): FilmPack {

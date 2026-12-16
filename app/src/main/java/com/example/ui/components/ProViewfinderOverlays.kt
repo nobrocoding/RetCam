@@ -71,19 +71,17 @@ import kotlin.math.roundToInt
  * Live Pro Mode viewfinder HUD overlays matching the minimalist tactile camera design:
  * - Composition guides (Rule of Thirds, Golden Ratio, Center Crosshair)
  * - Full-width Electronic Spirit Level horizon line (pitch & roll)
- * - Frosted corner badges: Aspect ratio (top-left), Focus Mode AF-S/AF-C/MF (top-right), Focal length (bottom-right)
+ * - Frosted corner badges: Focus Mode AF-S/AF-C/MF (top-right), Focal length (bottom-right)
  * - Movable Spot Metering reticle, AE/AF Lock badge, MF Focus Loupe pill, and Intervalometer/AEB progress pill
  */
 @Composable
 fun ProViewfinderOverlays(
-    aspectFormat: AspectFormat,
     zoomRatio: Float,
     proSettings: ProSettings,
     capabilities: CameraHardwareCapabilities,
     levelOrientation: LevelOrientation,
     focusLoupeActive: Boolean,
     automationState: ProAutomationState?,
-    onCycleAspect: () -> Unit,
     onCycleFocusMode: () -> Unit,
     onCyclePhysicalLens: () -> Unit,
     onUpdateSpotMeter: (Float, Float) -> Unit,
@@ -124,17 +122,7 @@ fun ProViewfinderOverlays(
             )
         }
 
-        // 3. Top-Left Frosted Aspect Ratio Badge (e.g. 1:1)
-        ViewfinderCornerBadge(
-            text = aspectFormat.shortLabel,
-            onClick = onCycleAspect,
-            testTag = "pro_vf_aspect_badge",
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(10.dp)
-        )
-
-        // 4. Top-Right Frosted Focus Mode Badge (AF-S / MF)
+        // 3. Top-Right Frosted Focus Mode Badge (AF-S / MF)
         ViewfinderCornerBadge(
             text = proSettings.focusMode.shortLabel,
             onClick = onCycleFocusMode,
@@ -144,7 +132,7 @@ fun ProViewfinderOverlays(
                 .padding(10.dp)
         )
 
-        // 5. Bottom-Right Frosted Equivalent Focal Length Badge (e.g. 26mm / 80mm)
+        // 4. Bottom-Right Frosted Equivalent Focal Length Badge (e.g. 26mm / 80mm)
         ViewfinderCornerBadge(
             text = "${equivalentMm}mm",
             onClick = onCyclePhysicalLens,
@@ -154,7 +142,7 @@ fun ProViewfinderOverlays(
                 .padding(10.dp)
         )
 
-        // 9. Intervalometer / AEB Live Progress + Stop Control (cleared horizontally from top corner badges)
+        // 5. Intervalometer / AEB Live Progress + Stop Control (cleared horizontally from top-right badge)
         AnimatedVisibility(
             visible = automationState != null,
             enter = fadeIn(tween(160)) + scaleIn(
@@ -164,7 +152,7 @@ fun ProViewfinderOverlays(
             exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.88f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 10.dp, start = 62.dp, end = 66.dp)
+                .padding(top = 10.dp, start = 66.dp, end = 66.dp)
         ) {
             automationState?.let { activeAutomation ->
                 Surface(

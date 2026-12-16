@@ -31,15 +31,14 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -52,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +66,7 @@ import com.example.ui.theme.CameraBodyDark
 import com.example.ui.theme.CameraDeckSurface
 import com.example.ui.theme.EtchedLabel
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.MilkyDevelopBottom
 import com.example.ui.theme.MilkyDevelopTop
 import com.example.ui.theme.PaperMutedInk
@@ -73,6 +74,7 @@ import com.example.ui.theme.PolaroidPaper
 import com.example.ui.theme.PolaroidPaperBottom
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ShutterRed
+import androidx.compose.foundation.clickable
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -330,7 +332,7 @@ fun PolaroidPrintCard(
 }
 
 /**
- * Row of 3 circular action buttons below a developed/viewed print:
+ * Row of 3 circular Liquid Glass action buttons below a developed/viewed print:
  * Delete (red), Share, Save.
  */
 @Composable
@@ -340,7 +342,12 @@ fun PrintActionButtonsRow(
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
+    val neutralTint = if (palette.isDark) {
+        Color(0xFF282A30).copy(alpha = 0.78f)
+    } else {
+        Color(0xFFFDFCFA).copy(alpha = 0.80f)
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -349,27 +356,30 @@ fun PrintActionButtonsRow(
         CircularPrintActionButton(
             icon = Icons.Rounded.DeleteOutline,
             label = stringResource(R.string.action_delete),
-            containerColor = ShutterRed,
+            glassTint = ShutterRed.copy(alpha = 0.88f),
             iconTint = PureWhite,
-            borderColor = ShutterRed,
+            accentRimColor = ShutterRed,
+            isDestructive = true,
             onClick = onDelete,
             testTag = "action_delete_button"
         )
         CircularPrintActionButton(
             icon = Icons.Rounded.Share,
             label = stringResource(R.string.action_share),
-            containerColor = colorScheme.surface,
-            iconTint = colorScheme.onSurface,
-            borderColor = colorScheme.outline,
+            glassTint = neutralTint,
+            iconTint = palette.settingsInk,
+            accentRimColor = null,
+            isDestructive = false,
             onClick = onShare,
             testTag = "action_share_button"
         )
         CircularPrintActionButton(
             icon = Icons.Rounded.Download,
             label = stringResource(R.string.action_save),
-            containerColor = colorScheme.surface,
-            iconTint = colorScheme.onSurface,
-            borderColor = colorScheme.outline,
+            glassTint = neutralTint,
+            iconTint = palette.settingsInk,
+            accentRimColor = null,
+            isDestructive = false,
             onClick = onSave,
             testTag = "action_save_button"
         )
@@ -380,13 +390,14 @@ fun PrintActionButtonsRow(
 private fun CircularPrintActionButton(
     icon: ImageVector,
     label: String,
-    containerColor: Color,
+    glassTint: Color,
     iconTint: Color,
-    borderColor: Color,
+    accentRimColor: Color?,
+    isDestructive: Boolean,
     onClick: () -> Unit,
     testTag: String
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -397,41 +408,54 @@ private fun CircularPrintActionButton(
         ),
         label = "print_action_scale"
     )
-    val shadowDp by animateDpAsState(
-        targetValue = if (isPressed) 1.dp else 6.dp,
-        animationSpec = tween(durationMillis = 100),
-        label = "print_action_shadow"
-    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Surface(
-            onClick = onClick,
-            interactionSource = interactionSource,
-            shape = CircleShape,
-            color = containerColor,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(54.dp)
-                .scale(scale)
-                .shadow(
-                    elevation = shadowDp,
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .retCamLiquidGlass(
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.25f),
-                    spotColor = Color.Black.copy(alpha = 0.28f)
+                    tint = glassTint,
+                    isDark = if (isDestructive) false else palette.isDark,
+                    accentRimColor = accentRimColor,
+                    blurRadius = 12.dp,
+                    refractionHeight = 8.dp,
+                    refractionAmount = 14.dp,
+                    shadowRadius = if (isPressed) 3.dp else 9.dp,
+                    shadowAlpha = when {
+                        isDestructive -> 0.28f
+                        palette.isDark -> 0.34f
+                        else -> 0.12f
+                    },
+                    highlightAlpha = when {
+                        isDestructive -> 0.65f
+                        palette.isDark -> 0.44f
+                        else -> 0.78f
+                    }
                 )
-                .border(1.dp, borderColor, CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick
+                )
                 .testTag(testTag)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
         }
         Text(
             text = label,
@@ -439,7 +463,7 @@ private fun CircularPrintActionButton(
             fontSize = 10.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = colorScheme.onSurfaceVariant,
+            color = palette.settingsMutedInk,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis

@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -226,8 +228,8 @@ internal fun LiquidGlassAmbientBacking(isDark: Boolean) {
  *
  * - On Android 13+ (API 33+) when [enableBackdropRefraction] is true, a ready [LayerBackdrop]
  *   is available, AND this composable itself is attached with positive measured dimensions
- *   (`width > 4px && height > 4px`), renders true optical refraction (`lens`), vibrancy, Gaussian
- *   `blur`, directional SDF `Highlight`, and soft `Shadow` using `Kyant0/AndroidLiquidGlass`.
+ *   (`size.width > 0 && size.height > 0`), renders true optical refraction (`lens`), vibrancy,
+ *   Gaussian `blur`, directional SDF `Highlight`, and soft `Shadow` using `Kyant0/AndroidLiquidGlass`.
  * - On API < 33, on initial unmeasured / zero-sized composition frames, or when no backdrop is
  *   present, falls back cleanly to a frosted glass surface (`alpha = 0.85f` + `1.dp` border).
  */
@@ -252,13 +254,18 @@ fun Modifier.retCamLiquidGlass(
         null
     }
 
-    // Track this child's own layout attachment & non-zero measured dimensions so `drawBackdrop`
-    // is NEVER attached to an unmeasured or zero-sized layout on initial composition or during
-    // AnimatedVisibility enter/exit transitions.
-    var isChildReady by remember { mutableStateOf(false) }
+    // Track this node's measured IntSize and attachment so `drawBackdrop` / `RenderEffect` is NEVER
+    // applied to a zero-sized or unmeasured layout on initial composition or AnimatedVisibility transitions.
+    var measuredSize by remember { mutableStateOf(IntSize.Zero) }
+    var isNodeAttached by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
-        onDispose { isChildReady = false }
+        onDispose {
+            isNodeAttached = false
+            measuredSize = IntSize.Zero
+        }
     }
+
+    val hasValidSize = isNodeAttached && measuredSize.width > 0 && measuredSize.height > 0
 
     val rimBrush = remember(isDark, accentRimColor) {
         if (accentRimColor != null) {
@@ -291,34 +298,46 @@ fun Modifier.retCamLiquidGlass(
     val sheenTop = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.54f)
     val sheenBottom = if (isDark) Color.Black.copy(alpha = 0.08f) else Color(0xFFDEDBD2).copy(alpha = 0.14f)
 
-    val measuredModifier = this.onGloballyPositioned { coords ->
-        val ready = coords.isAttached &&
-            coords.size.width > 4 &&
-            coords.size.height > 4
-        if (isChildReady != ready) {
-            isChildReady = ready
+    val measuredModifier = this
+        .onSizeChanged { newSize ->
+            if (measuredSize != newSize) {
+                measuredSize = newSize
+            }
         }
-    }
+        .onGloballyPositioned { coords ->
+            val attached = coords.isAttached
+            val size = coords.size
+            if (isNodeAttached != attached) {
+                isNodeAttached = attached
+            }
+            if (measuredSize != size) {
+                measuredSize = size
+            }
+        }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBackdrop != null && isChildReady) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBackdrop != null && hasValidSize) {
         measuredModifier
             .drawBackdrop(
                 backdrop = activeBackdrop,
                 shape = { shape },
                 effects = {
-                    val minDim = minOf(size.width, size.height)
-                    if (minDim > 4f) {
-                        vibrancy()
-                        blur(blurRadius.toPx().coerceAtLeast(1f))
-                        if (shape is CornerBasedShape) {
-                            val safeH = refractionHeight.toPx().coerceIn(1f, minDim * 0.40f)
-                            val safeAmt = refractionAmount.toPx().coerceIn(1f, minDim * 0.45f)
-                            lens(
-                                refractionHeight = safeH,
-                                refractionAmount = safeAmt,
-                                depthEffect = true,
-                                chromaticAberration = chromaticAberration
-                            )
+                    val w = size.width
+                    val h = size.height
+                    val minDim = minOf(w, h)
+                    if (w > 0f && h > 0f && minDim > 4f) {
+                        runCatching {
+                            vibrancy()
+                            blur(blurRadius.toPx().coerceAtLeast(1f))
+                            if (shape is CornerBasedShape) {
+                                val safeH = refractionHeight.toPx().coerceIn(1f, (minDim * 0.40f).coerceAtLeast(1f))
+                                val safeAmt = refractionAmount.toPx().coerceIn(1f, (minDim * 0.45f).coerceAtLeast(1f))
+                                lens(
+                                    refractionHeight = safeH,
+                                    refractionAmount = safeAmt,
+                                    depthEffect = true,
+                                    chromaticAberration = chromaticAberration
+                                )
+                            }
                         }
                     }
                 },
@@ -341,18 +360,20 @@ fun Modifier.retCamLiquidGlass(
                     }
                 },
                 onDrawSurface = {
-                    drawRect(color = tint)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(sheenTop, Color.Transparent, sheenBottom)
+                    if (size.width > 0f && size.height > 0f) {
+                        drawRect(color = tint)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(sheenTop, Color.Transparent, sheenBottom)
+                            )
                         )
-                    )
+                    }
                 }
             )
             .border(width = 1.dp, brush = rimBrush, shape = shape)
     } else {
         // Standard frosted glass fallback (alpha = 0.85f + 1.dp white/specular border) for API < 33,
-        // initial unmeasured frames, or nested container cards.
+        // initial unmeasured/zero-sized frames, or nested container cards.
         val fallbackShadow = (shadowRadius * 0.55f).coerceIn(0.dp, 8.dp)
         val baseAlpha = tint.alpha.coerceAtLeast(0.85f).coerceAtMost(0.95f)
         val fallbackFillBrush = Brush.verticalGradient(

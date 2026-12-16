@@ -16,6 +16,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -141,14 +143,15 @@ internal object FilmSamplePreviewCache {
 
     private val gradedLru = LruCache<String, List<Bitmap>>(8)
 
+    fun getBaseSamplesIfCached(): List<Bitmap>? {
+        val existing = baseBitmaps ?: return null
+        return if (existing.size == 3 && existing.none { it.isRecycled }) existing else null
+    }
+
     suspend fun getBaseSamples(context: Context): List<Bitmap> {
-        baseBitmaps?.let { existing ->
-            if (existing.size == 3 && existing.none { it.isRecycled }) return existing
-        }
+        getBaseSamplesIfCached()?.let { return it }
         return withContext(Dispatchers.IO) {
-            baseBitmaps?.let { existing ->
-                if (existing.size == 3 && existing.none { it.isRecycled }) return@withContext existing
-            }
+            getBaseSamplesIfCached()?.let { return@withContext it }
             val coast = decodeScaledResource(context, R.drawable.img_film_preview_base_1796841668368)
             val portrait = decodeScaledAsset(context, SAMPLE_PORTRAIT_ASSET) ?: coast
             val cafe = decodeScaledAsset(context, SAMPLE_CAFE_ASSET) ?: coast
@@ -174,6 +177,15 @@ internal object FilmSamplePreviewCache {
             gradedLru.put(pack.id, rendered)
         }
         return rendered
+    }
+
+    suspend fun warmUp(context: Context, activePack: FilmPack) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                getBaseSamples(context)
+                getOrRenderGraded(context, activePack)
+            }
+        }
     }
 
     private fun decodeScaledResource(context: Context, resId: Int): Bitmap? {
@@ -402,6 +414,12 @@ fun FilmPackSheet(
                 filmPacks.filter { !it.id.startsWith("custom_") && !it.isPhotoBooth }
             }
 
+            var isSheetSettled by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(240L)
+                isSheetSettled = true
+            }
+
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = {
@@ -410,18 +428,22 @@ fun FilmPackSheet(
                         dampingRatio = 0.85f,
                         stiffness = Spring.StiffnessMediumLow
                     )
+                    val fadeSpring = spring<Float>(
+                        dampingRatio = 0.85f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                     val enter = slideInHorizontally(
                         animationSpec = slideSpring,
                         initialOffsetX = { fullWidth ->
                             if (movingForward) fullWidth / 4 else -fullWidth / 4
                         }
-                    ) + fadeIn(animationSpec = tween(durationMillis = 200))
+                    ) + fadeIn(animationSpec = fadeSpring)
                     val exit = slideOutHorizontally(
                         animationSpec = slideSpring,
                         targetOffsetX = { fullWidth ->
                             if (movingForward) -fullWidth / 4 else fullWidth / 4
                         }
-                    ) + fadeOut(animationSpec = tween(durationMillis = 160))
+                    ) + fadeOut(animationSpec = fadeSpring)
                     (enter togetherWith exit).using(
                         SizeTransform(
                             clip = true,
@@ -444,6 +466,7 @@ fun FilmPackSheet(
                         filmPacks = filmPacks,
                         loadedPackId = selectedPackId,
                         focusedPackId = focusedPackId,
+                        isSheetSettled = isSheetSettled,
                         onFocusPack = { focusedPackId = it.id },
                         onLoadPack = { pack ->
                             animateDismiss {
@@ -509,6 +532,7 @@ private fun AppleSlidingSegmentedTabBar(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val segmentWidth = maxWidth / 2f
+            val hasValidSize = segmentWidth > 4.dp && maxHeight > 4.dp
             val pillOffsetX by animateDpAsState(
                 targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
                 animationSpec = LiquidGlassSpringSpecDp,
@@ -516,22 +540,24 @@ private fun AppleSlidingSegmentedTabBar(
             )
 
             // Smoothly gliding Liquid Glass pill indicator behind the active tab
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(pillOffsetX.roundToPx(), 0) }
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .retCamLiquidGlass(
-                        shape = CircleShape,
-                        tint = activePillTint,
-                        isDark = palette.isDark,
-                        blurRadius = 10.dp,
-                        refractionHeight = 6.dp,
-                        refractionAmount = 12.dp,
-                        shadowRadius = 7.dp,
-                        shadowAlpha = if (palette.isDark) 0.36f else 0.11f
-                    )
-            )
+            if (hasValidSize) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(pillOffsetX.roundToPx(), 0) }
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = activePillTint,
+                            isDark = palette.isDark,
+                            blurRadius = 10.dp,
+                            refractionHeight = 6.dp,
+                            refractionAmount = 12.dp,
+                            shadowRadius = 7.dp,
+                            shadowAlpha = if (palette.isDark) 0.36f else 0.11f
+                        )
+                )
+            }
 
             Row(modifier = Modifier.fillMaxSize()) {
                 SheetSegmentTabLabel(
@@ -600,6 +626,7 @@ private fun FilmPacksEightShotContent(
     filmPacks: List<FilmPack>,
     loadedPackId: String,
     focusedPackId: String,
+    isSheetSettled: Boolean,
     onFocusPack: (FilmPack) -> Unit,
     onLoadPack: (FilmPack) -> Unit,
     onReloadPack: () -> Unit,
@@ -622,24 +649,33 @@ private fun FilmPacksEightShotContent(
         stringResource(R.string.sample_scene_cafe)
     )
     val samplePagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
-    val cartridgeRowState = rememberLazyListState()
+    val initialCartridgeIndex = remember(filmPacks) {
+        val idx = filmPacks.indexOfFirst { it.id == focusedPackId }
+        (idx - 1).coerceAtLeast(0)
+    }
+    val cartridgeRowState = rememberLazyListState(initialFirstVisibleItemIndex = initialCartridgeIndex)
     val sheetContentScrollState = rememberScrollState()
 
-    // Base ungraded samples (instant fallback while first GPU pass runs) + live GPU-graded samples
-    var baseSamples by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    // Base ungraded samples (instant RAM hit if warmed) + live GPU-graded samples;
+    // uncached decodes & shader renders defer until the sheet slide-in gesture settles.
+    var baseSamples by remember {
+        mutableStateOf(FilmSamplePreviewCache.getBaseSamplesIfCached().orEmpty())
+    }
     var gradedSamples by remember {
         mutableStateOf(FilmSamplePreviewCache.getCachedGraded(focusedPack.id).orEmpty())
     }
 
-    LaunchedEffect(Unit) {
-        baseSamples = FilmSamplePreviewCache.getBaseSamples(context)
+    LaunchedEffect(isSheetSettled) {
+        if (baseSamples.size < 3 && isSheetSettled) {
+            baseSamples = FilmSamplePreviewCache.getBaseSamples(context)
+        }
     }
 
-    LaunchedEffect(focusedPack.id) {
+    LaunchedEffect(focusedPack.id, isSheetSettled) {
         val cached = FilmSamplePreviewCache.getCachedGraded(focusedPack.id)
         if (cached != null) {
             gradedSamples = cached
-        } else {
+        } else if (isSheetSettled) {
             val rendered = FilmSamplePreviewCache.getOrRenderGraded(context, focusedPack)
             if (rendered.isNotEmpty()) {
                 gradedSamples = rendered
@@ -647,8 +683,11 @@ private fun FilmPacksEightShotContent(
         }
     }
 
-    // Keep the currently focused cartridge nicely scrolled into view
-    LaunchedEffect(focusedPack.id, filmPacks) {
+    // Keep the currently focused cartridge smoothly scrolled into view after opening settles
+    var lastScrolledPackId by remember { mutableStateOf(focusedPack.id) }
+    LaunchedEffect(focusedPack.id, filmPacks, isSheetSettled) {
+        if (!isSheetSettled || focusedPack.id == lastScrolledPackId) return@LaunchedEffect
+        lastScrolledPackId = focusedPack.id
         val idx = filmPacks.indexOfFirst { it.id == focusedPack.id }
         if (idx >= 0) {
             cartridgeRowState.animateScrollToItem(index = (idx - 1).coerceAtLeast(0))
@@ -660,13 +699,37 @@ private fun FilmPacksEightShotContent(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
             .verticalScroll(sheetContentScrollState),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 1. Top Sample Preview: vertical 1×4 Photo Booth strip for Photo Booth, or horizontal Polaroid for regular films
-        Crossfade(
+        AnimatedContent(
             targetState = focusedPack.isPhotoBooth,
-            animationSpec = tween(durationMillis = 200),
+            transitionSpec = {
+                val springSpec = spring<Float>(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                (fadeIn(animationSpec = springSpec) +
+                    scaleIn(initialScale = 0.96f, animationSpec = springSpec)) togetherWith
+                    (fadeOut(animationSpec = springSpec) +
+                        scaleOut(targetScale = 0.96f, animationSpec = springSpec)) using
+                    SizeTransform(
+                        clip = false,
+                        sizeAnimationSpec = { _, _ ->
+                            spring(
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        }
+                    )
+            },
             label = "film_preview_mode_crossfade",
             modifier = Modifier
                 .fillMaxWidth()
@@ -706,7 +769,22 @@ private fun FilmPacksEightShotContent(
         AnimatedContent(
             targetState = focusedPack,
             transitionSpec = {
-                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                val fadeSpring = spring<Float>(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                (fadeIn(animationSpec = fadeSpring) togetherWith fadeOut(animationSpec = fadeSpring))
+                    .using(
+                        SizeTransform(
+                            clip = false,
+                            sizeAnimationSpec = { _, _ ->
+                                spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            }
+                        )
+                    )
             },
             label = "focused_pack_metadata",
             modifier = Modifier
@@ -837,7 +915,11 @@ private fun FilmPacksEightShotContent(
         AnimatedContent(
             targetState = Pair(isFocusedLoaded, focusedPack.id),
             transitionSpec = {
-                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                val fadeSpring = spring<Float>(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                fadeIn(animationSpec = fadeSpring) togetherWith fadeOut(animationSpec = fadeSpring)
             },
             label = "film_cta_button_transition",
             modifier = Modifier
@@ -1024,12 +1106,22 @@ internal fun HorizontalPolaroidSamplePreview(
                         if (animateBitmapTransitions) {
                             Crossfade(
                                 targetState = bitmap,
-                                animationSpec = tween(durationMillis = 170),
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
                                 label = "sample_shader_crossfade_$pageIndex"
                             ) { currentBitmap ->
-                                if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                val imageBitmap = remember(currentBitmap) {
+                                    if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                        currentBitmap.asImageBitmap()
+                                    } else {
+                                        null
+                                    }
+                                }
+                                if (imageBitmap != null) {
                                     Image(
-                                        bitmap = currentBitmap.asImageBitmap(),
+                                        bitmap = imageBitmap,
                                         contentDescription = "${pack.name} preview on $sampleLabel scene",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1042,19 +1134,28 @@ internal fun HorizontalPolaroidSamplePreview(
                                     )
                                 }
                             }
-                        } else if (bitmap != null && !bitmap.isRecycled) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "${pack.name} preview on $sampleLabel scene",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(buildPackPreviewBrush(pack))
-                            )
+                            val imageBitmap = remember(bitmap) {
+                                if (bitmap != null && !bitmap.isRecycled) {
+                                    bitmap.asImageBitmap()
+                                } else {
+                                    null
+                                }
+                            }
+                            if (imageBitmap != null) {
+                                Image(
+                                    bitmap = imageBitmap,
+                                    contentDescription = "${pack.name} preview on $sampleLabel scene",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(buildPackPreviewBrush(pack))
+                                )
+                            }
                         }
                     }
                 }
@@ -1342,12 +1443,22 @@ private fun PhotoBoothStripSamplePreview(
                         ) {
                             Crossfade(
                                 targetState = bitmap,
-                                animationSpec = tween(durationMillis = 170),
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
                                 label = "booth_strip_frame_$slotIndex"
                             ) { currentBitmap ->
-                                if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                val imageBitmap = remember(currentBitmap) {
+                                    if (currentBitmap != null && !currentBitmap.isRecycled) {
+                                        currentBitmap.asImageBitmap()
+                                    } else {
+                                        null
+                                    }
+                                }
+                                if (imageBitmap != null) {
                                     Image(
-                                        bitmap = currentBitmap.asImageBitmap(),
+                                        bitmap = imageBitmap,
                                         contentDescription = "${pack.name} strip frame ${slotIndex + 1} of 4",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier

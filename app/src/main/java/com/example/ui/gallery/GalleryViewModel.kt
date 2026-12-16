@@ -10,7 +10,9 @@ import com.example.data.local.GalleryThumbnailCache
 import com.example.data.local.PrintEntity
 import com.example.data.repository.PrintRepository
 import com.example.ui.components.ActionPopupState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -44,21 +46,40 @@ class GalleryViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
-            printRepository.purgeExpiredRecycleBin(retentionDays)
+            try {
+                val retentionDays = cameraPrefsStore.prefsFlow.first().recycleBinRetentionDays
+                printRepository.purgeExpiredRecycleBin(retentionDays)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Never crash Gallery startup if purge fails
+            }
         }
-        // Warm RAM thumbnail cache immediately on IO as soon as prints arrive from Room
+        // Warm RAM thumbnail cache on IO after startup settles so camera launch stays instant
         viewModelScope.launch(Dispatchers.IO) {
-            combine(
-                printRepository.allPrints,
-                printRepository.deletedPrints
-            ) { active, deleted ->
-                buildList(active.size + deleted.size) {
-                    active.forEach { add(it.imagePath) }
-                    deleted.forEach { add(it.imagePath) }
+            try {
+                delay(750L)
+                combine(
+                    printRepository.allPrints,
+                    printRepository.deletedPrints
+                ) { active, deleted ->
+                    buildList(active.size + deleted.size) {
+                        active.forEach { add(it.imagePath) }
+                        deleted.forEach { add(it.imagePath) }
+                    }
+                }.collect { paths ->
+                    try {
+                        GalleryThumbnailCache.preloadPaths(paths)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Missing or oversized print must never crash GalleryViewModel
+                    }
                 }
-            }.collect { paths ->
-                GalleryThumbnailCache.preloadPaths(paths)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Defensive catch for background collector
             }
         }
     }
@@ -67,7 +88,13 @@ class GalleryViewModel(
         if (prints.isEmpty()) return
         val paths = prints.map { it.imagePath }
         viewModelScope.launch(Dispatchers.IO) {
-            GalleryThumbnailCache.preloadPaths(paths)
+            try {
+                GalleryThumbnailCache.preloadPaths(paths)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Missing or oversized print must never crash GalleryViewModel
+            }
         }
     }
 

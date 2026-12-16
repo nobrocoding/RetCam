@@ -37,13 +37,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +54,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +63,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -77,13 +76,16 @@ import com.example.data.local.PrintEntity
 import com.example.data.local.PrintMediaExporter
 import com.example.ui.components.ActionPopupState
 import com.example.ui.components.FloatingActionPopupPill
+import com.example.ui.components.LiquidGlassBackdropContainer
+import com.example.ui.components.LiquidGlassCircleButton
 import com.example.ui.components.PolaroidPrintCard
 import com.example.ui.components.PrintActionButtonsRow
+import com.example.ui.components.retCamLiquidGlass
 import com.example.ui.theme.DisplayHeaderFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ShutterRed
-import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -158,10 +160,11 @@ fun PrintDetailScreen(
 
     val activePrint = prints.getOrNull(pagerState.currentPage)
 
-    Box(
+    LiquidGlassBackdropContainer(
+        backgroundColor = palette.settingsBackground,
+        isDark = palette.isDark,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.settingsBackground)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -174,99 +177,107 @@ fun PrintDetailScreen(
             // 1. Top 4-color rainbow stripe matching Gallery & Camera
             GalleryTopRainbowStripe()
 
-            // 2. Consistent flat geometric header bar with Back, GALLERY title, zoom pill, and counter
-            Column(
+            // 2. Clean geometric header bar with Liquid Glass Back button, GALLERY title, zoom pill, and counter
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.settingsHeader)
+                    .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                LiquidGlassCircleButton(
+                    onClick = onBack,
+                    size = 44.dp,
+                    shadowRadius = 8.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(60.dp)
-                        .padding(start = 4.dp, end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("detail_back_button")
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("detail_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.back_button_desc),
-                            tint = palette.settingsInk,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(R.string.gallery_title).uppercase(Locale.US),
-                        fontFamily = DisplayHeaderFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 21.sp,
-                        lineHeight = 24.sp,
-                        letterSpacing = 1.4.sp,
-                        color = palette.settingsInk,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clickable(onClick = onBack)
-                            .padding(vertical = 8.dp)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button_desc),
+                        tint = palette.settingsInk,
+                        modifier = Modifier.size(21.dp)
                     )
+                }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = stringResource(R.string.gallery_title).uppercase(Locale.US),
+                    fontFamily = DisplayHeaderFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 21.sp,
+                    lineHeight = 24.sp,
+                    letterSpacing = 1.2.sp,
+                    color = palette.settingsInk,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clickable(onClick = onBack)
+                        .padding(vertical = 8.dp)
+                )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Spacer(modifier = Modifier.weight(1f))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedVisibility(
+                        visible = isCurrentPageZoomed,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(150))
                     ) {
-                        AnimatedVisibility(
-                            visible = isCurrentPageZoomed,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(150))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(role = Role.Button) { zoomResetTrigger++ }
+                                .testTag("detail_zoom_reset_badge")
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(palette.settingsAccent.copy(alpha = 0.14f))
-                                    .border(1.dp, palette.settingsAccent.copy(alpha = 0.55f), CircleShape)
-                                    .clickable { zoomResetTrigger++ }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    .testTag("detail_zoom_reset_badge")
+                                    .retCamLiquidGlass(
+                                        shape = CircleShape,
+                                        tint = palette.settingsAccent.copy(alpha = 0.88f),
+                                        isDark = false,
+                                        accentRimColor = palette.settingsAccent,
+                                        blurRadius = 10.dp,
+                                        refractionHeight = 6.dp,
+                                        refractionAmount = 12.dp,
+                                        shadowRadius = 7.dp,
+                                        shadowAlpha = 0.24f
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = String.format(Locale.US, "%.1fx", currentZoomScale),
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = palette.settingsAccent,
+                                    color = PureWhite,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
+                    }
 
-                        if (prints.isNotEmpty()) {
-                            Text(
-                                text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.6.sp,
-                                color = palette.settingsMutedInk,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.testTag("gallery_pager_counter")
-                            )
-                        }
+                    if (prints.isNotEmpty()) {
+                        Text(
+                            text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
+                            color = palette.settingsMutedInk,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("gallery_pager_counter")
+                        )
                     }
                 }
-                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
             }
 
             if (prints.isNotEmpty()) {

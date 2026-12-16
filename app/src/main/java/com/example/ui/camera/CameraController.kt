@@ -24,12 +24,15 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import com.example.data.model.AspectFormat
 import com.example.data.model.CameraHardwareCapabilities
 import com.example.data.model.FlashMode
@@ -61,6 +64,8 @@ class CameraController(private val context: Context) {
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var boundCamera: Camera? = null
+    private var observedZoomLiveData: LiveData<ZoomState>? = null
+    private var zoomObserver: Observer<ZoomState>? = null
     private val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val bindGeneration = AtomicInteger(0)
@@ -134,6 +139,7 @@ class CameraController(private val context: Context) {
         enableHistogram: Boolean = false,
         onHistogramUpdate: (HistogramData) -> Unit = {},
         onCapabilitiesReady: (CameraHardwareCapabilities) -> Unit = {},
+        onZoomRangeChanged: (Float, Float) -> Unit = { _, _ -> },
         onLensResolved: (Int) -> Unit = {},
         onBound: () -> Unit = {},
         onError: (String) -> Unit = {}
@@ -151,6 +157,7 @@ class CameraController(private val context: Context) {
                 val provider = future.get()
                 cameraProvider = provider
 
+                clearZoomObserver()
                 previewUseCase?.setSurfaceProvider(null)
                 previewUseCase = null
                 imageAnalysis?.clearAnalyzer()
@@ -201,6 +208,19 @@ class CameraController(private val context: Context) {
                 previewUseCase = boundResult.preview
                 imageCapture = boundResult.capture
                 imageAnalysis = boundResult.analysis
+
+                val (initialMinZoom, initialMaxZoom) = extractZoomRange(boundResult.camera.cameraInfo.zoomState.value)
+                onZoomRangeChanged(initialMinZoom, initialMaxZoom)
+
+                val zoomLiveData = boundResult.camera.cameraInfo.zoomState
+                val observer = Observer<ZoomState> { state ->
+                    if (generation != bindGeneration.get() || state == null) return@Observer
+                    val (minZ, maxZ) = extractZoomRange(state)
+                    onZoomRangeChanged(minZ, maxZ)
+                }
+                zoomLiveData.observe(lifecycleOwner, observer)
+                observedZoomLiveData = zoomLiveData
+                zoomObserver = observer
 
                 val caps = ProCamera2Helper.inspectCapabilities(context, boundResult.camera, resolvedLens)
                 latestCapabilities = caps
@@ -449,11 +469,31 @@ class CameraController(private val context: Context) {
 
     fun setZoomRatio(requestedZoom: Float) {
         val camera = boundCamera ?: return
-        val zoomState = camera.cameraInfo.zoomState.value
-        val minZoom = zoomState?.minZoomRatio ?: 1f
-        val maxZoom = zoomState?.maxZoomRatio ?: 8f
+        val (minZoom, maxZoom) = extractZoomRange(camera.cameraInfo.zoomState.value)
         val clamped = requestedZoom.coerceIn(minZoom, maxZoom)
         camera.cameraControl.setZoomRatio(clamped)
+    }
+
+    private fun extractZoomRange(zoomState: ZoomState?): Pair<Float, Float> {
+        val minZoom = zoomState?.minZoomRatio
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?.coerceAtMost(1f)
+            ?: 1f
+        val maxZoom = zoomState?.maxZoomRatio
+            ?.takeIf { it.isFinite() && it >= minZoom }
+            ?.coerceAtMost(8f)
+            ?: 8f
+        return minZoom to maxZoom.coerceAtLeast(minZoom)
+    }
+
+    private fun clearZoomObserver() {
+        val liveData = observedZoomLiveData
+        val observer = zoomObserver
+        if (liveData != null && observer != null) {
+            liveData.removeObserver(observer)
+        }
+        observedZoomLiveData = null
+        zoomObserver = null
     }
 
     fun focusAtPoint(x: Float, y: Float, viewWidth: Float, viewHeight: Float, afLocked: Boolean = false) {
@@ -597,6 +637,7 @@ class CameraController(private val context: Context) {
 
     fun unbind() {
         bindGeneration.incrementAndGet()
+        clearZoomObserver()
         histogramEnabled = false
         manualExposureActive = false
         hasAppliedManualCamera2Overrides = false

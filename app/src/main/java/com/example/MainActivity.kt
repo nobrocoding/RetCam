@@ -15,6 +15,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.RingerModeHapticFeedback
 import com.example.data.model.ThemeMode
+import com.example.ui.components.LocalInverseLightLiquidGlass
+import com.example.ui.components.LocalLiquidGlassTilt
+import com.example.ui.components.rememberGyroGlassTilt
 import com.example.ui.navigation.RetCamNavHost
 import com.example.ui.theme.RetCamTheme
 import kotlinx.coroutines.flow.map
@@ -36,7 +39,11 @@ class MainActivity : ComponentActivity() {
             val themeModeFlow = remember {
                 container.cameraPrefsStore.prefsFlow.map { it.themeMode }
             }
+            val inverseLightGlassFlow = remember {
+                container.cameraPrefsStore.prefsFlow.map { it.inverseLightLiquidGlass }
+            }
             val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val inverseLightGlass by inverseLightGlassFlow.collectAsStateWithLifecycle(initialValue = false)
             val isDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK -> true
@@ -62,7 +69,12 @@ class MainActivity : ComponentActivity() {
             val ringerAwareHaptics = remember(defaultHaptics) {
                 RingerModeHapticFeedback(applicationContext, defaultHaptics)
             }
-            CompositionLocalProvider(LocalHapticFeedback provides ringerAwareHaptics) {
+            val gyroGlassTilt = rememberGyroGlassTilt()
+            CompositionLocalProvider(
+                LocalHapticFeedback provides ringerAwareHaptics,
+                LocalLiquidGlassTilt provides gyroGlassTilt,
+                LocalInverseLightLiquidGlass provides inverseLightGlass
+            ) {
                 RetCamTheme(darkTheme = isDarkTheme) {
                     RetCamNavHost(container = container)
                 }

@@ -3,7 +3,6 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -19,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,14 +70,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,7 +85,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -114,8 +109,6 @@ import com.example.ui.theme.SettingsStripeRed
 import com.example.ui.theme.SettingsStripeTeal
 import com.example.ui.theme.SettingsStripeYellow
 import com.example.ui.theme.ShutterRed
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.util.Locale
 
 private const val RETCAM_GITHUB_URL = "https://github.com/nobrocoding/RetCam"
@@ -135,17 +128,23 @@ private const val RETCAM_APACHE_LICENSE_URL = "https://github.com/nobrocoding/Re
 @Composable
 fun CameraSettingsDialog(
     themeMode: ThemeMode,
+    inverseLightGlass: Boolean,
     isSoundMuted: Boolean,
     actionPopupsEnabled: Boolean,
     recycleBinEnabled: Boolean,
     recycleBinRetentionDays: Int,
+    showGrid: Boolean,
+    showSpiritLevel: Boolean,
     allFilmPacks: List<FilmPack>,
     hiddenFilmPackIds: Set<String>,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onToggleInverseLightGlass: (Boolean) -> Unit,
     onToggleMute: (Boolean) -> Unit,
     onToggleActionPopups: (Boolean) -> Unit,
     onToggleRecycleBin: (Boolean) -> Unit,
     onSelectRecycleBinRetentionDays: (Int) -> Unit,
+    onToggleGrid: (Boolean) -> Unit,
+    onToggleSpiritLevel: (Boolean) -> Unit,
     onToggleFilmPackVisibility: (String, Boolean) -> Unit,
     onShowAllFilmPacks: () -> Unit,
     onDismiss: () -> Unit
@@ -206,7 +205,9 @@ fun CameraSettingsDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                     AppearanceSegmentedCard(
                         selectedMode = themeMode,
-                        onSelectMode = onSelectThemeMode
+                        inverseLightGlass = inverseLightGlass,
+                        onSelectMode = onSelectThemeMode,
+                        onToggleInverseLightGlass = onToggleInverseLightGlass
                     )
                     Spacer(modifier = Modifier.height(22.dp))
 
@@ -254,6 +255,20 @@ fun CameraSettingsDialog(
                                 onSelectDays = onSelectRecycleBinRetentionDays
                             )
                         }
+                        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_grid_overlay),
+                            checked = showGrid,
+                            onCheckedChange = onToggleGrid,
+                            switchTestTag = "grid_overlay_switch"
+                        )
+                        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_spirit_level),
+                            checked = showSpiritLevel,
+                            onCheckedChange = onToggleSpiritLevel,
+                            switchTestTag = "spirit_level_switch"
+                        )
                     }
                     Spacer(modifier = Modifier.height(22.dp))
 
@@ -307,13 +322,7 @@ fun CameraSettingsDialog(
 }
 
 /**
- * Root backdrop container for [CameraSettingsDialog]:
- * - On Android 13+ (API 33+), creates [rememberLayerBackdrop] at the Settings root and captures
- *   a sibling background layer via `.layerBackdrop(backdrop)` BEFORE any child `drawBackdrop` /
- *   `retCamLiquidGlass` control composes. `LocalRetCamBackdrop` is only provided once the root
- *   backdrop is attached with positive non-zero size and has drawn its first frame.
- * - On API < 33, renders a clean frosted Material 3 [Surface] fallback with no `RenderEffect` or
- *   `AndroidLiquidGlass` calls.
+ * Lightweight root container for [CameraSettingsDialog] (zero RenderEffect/LayerBackdrop capture).
  */
 @Composable
 private fun SettingsRootBackdropContainer(
@@ -322,62 +331,11 @@ private fun SettingsRootBackdropContainer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val backdrop = rememberLayerBackdrop()
-        var isBackdropMeasured by remember { mutableStateOf(false) }
-        var isBackdropDrawn by remember { mutableStateOf(false) }
-
-        LaunchedEffect(isBackdropMeasured) {
-            if (isBackdropMeasured) {
-                withFrameNanos { }
-                isBackdropDrawn = true
-            } else {
-                isBackdropDrawn = false
-            }
-        }
-
-        DisposableEffect(Unit) {
-            onDispose {
-                isBackdropMeasured = false
-                isBackdropDrawn = false
-            }
-        }
-
-        Box(modifier = modifier) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .layerBackdrop(backdrop)
-                    .onGloballyPositioned { coords ->
-                        val ready = coords.isAttached &&
-                            coords.size.width > 0 &&
-                            coords.size.height > 0
-                        if (isBackdropMeasured != ready) {
-                            isBackdropMeasured = ready
-                        }
-                    }
-                    .background(backgroundColor)
-            ) {
-                LiquidGlassAmbientBacking(isDark = isDark)
-            }
-            CompositionLocalProvider(
-                LocalRetCamBackdrop provides if (isBackdropMeasured && isBackdropDrawn) backdrop else null
-            ) {
-                content()
-            }
-        }
-    } else {
-        Surface(
-            color = backgroundColor,
-            modifier = modifier
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                LiquidGlassAmbientBacking(isDark = isDark)
-                CompositionLocalProvider(LocalRetCamBackdrop provides null) {
-                    content()
-                }
-            }
-        }
+    Box(
+        modifier = modifier.background(backgroundColor)
+    ) {
+        LiquidGlassAmbientBacking(isDark = isDark)
+        content()
     }
 }
 
@@ -478,8 +436,11 @@ private fun SettingsElevatedCard(
 @Composable
 private fun AppearanceSegmentedCard(
     selectedMode: ThemeMode,
-    onSelectMode: (ThemeMode) -> Unit
+    inverseLightGlass: Boolean,
+    onSelectMode: (ThemeMode) -> Unit,
+    onToggleInverseLightGlass: (Boolean) -> Unit
 ) {
+    val palette = LocalRetCamPalette.current
     val options = listOf(
         Triple(ThemeMode.SYSTEM, stringResource(R.string.theme_mode_system), "theme_option_system"),
         Triple(ThemeMode.DARK, stringResource(R.string.theme_mode_dark), "theme_option_dark"),
@@ -500,6 +461,31 @@ private fun AppearanceSegmentedCard(
                 fontSize = 14.sp,
                 useAmberPill = true
             )
+        }
+        AnimatedVisibility(
+            visible = !palette.isDark,
+            enter = fadeIn(tween(180)) + expandVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+            exit = fadeOut(tween(130)) + shrinkVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_inverse_light_glass),
+                    checked = inverseLightGlass,
+                    onCheckedChange = onToggleInverseLightGlass,
+                    switchTestTag = "inverse_light_glass_switch"
+                )
+            }
         }
     }
 }
@@ -540,6 +526,8 @@ private fun SettingsSwitchRow(
     switchTestTag: String
 ) {
     val palette = LocalRetCamPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
 
     Row(
         modifier = Modifier
@@ -547,6 +535,8 @@ private fun SettingsSwitchRow(
             .heightIn(min = 56.dp)
             .toggleable(
                 value = checked,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
                 role = Role.Switch,
                 onValueChange = onCheckedChange
             )
@@ -567,13 +557,22 @@ private fun SettingsSwitchRow(
             modifier = Modifier.weight(1f)
         )
 
-        TactilePillSwitch(checked = checked)
+        TactilePillSwitch(
+            checked = checked,
+            isPressed = isPressed
+        )
     }
 }
 
 @Composable
-private fun TactilePillSwitch(checked: Boolean) {
-    LiquidGlassPillSwitch(checked = checked)
+private fun TactilePillSwitch(
+    checked: Boolean,
+    isPressed: Boolean = false
+) {
+    LiquidGlassPillSwitch(
+        checked = checked,
+        isPressed = isPressed
+    )
 }
 
 @Composable

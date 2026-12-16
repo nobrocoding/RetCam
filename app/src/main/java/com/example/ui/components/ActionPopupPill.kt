@@ -2,12 +2,18 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,21 +23,27 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PrintMediaExporter
 import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.ShutterRed
 import kotlinx.coroutines.delay
 
 /**
@@ -55,7 +67,7 @@ sealed interface ActionPopupState {
 }
 
 /**
- * Sleek auto-dismissing floating pill displayed at the bottom of camera/gallery screens.
+ * Sleek auto-dismissing Liquid Glass floating pill displayed at the bottom of camera/gallery screens.
  * - For [ActionPopupState.OpenInGallery], tapping opens the saved photo via Intent.ACTION_VIEW.
  * - For [ActionPopupState.Message], tapping dismisses it early.
  */
@@ -66,8 +78,12 @@ fun FloatingActionPopupPill(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
+    val neutralTint = if (palette.isDark) {
+        Color(0xFF282A30).copy(alpha = 0.86f)
+    } else {
+        Color(0xFFFDFCFA).copy(alpha = 0.90f)
+    }
 
     LaunchedEffect(popup?.id) {
         if (popup != null) {
@@ -82,25 +98,50 @@ fun FloatingActionPopupPill(
 
     AnimatedVisibility(
         visible = popup != null,
-        enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+        enter = slideInVertically(
+            initialOffsetY = { it / 2 },
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        ) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
         modifier = modifier
     ) {
         when (val active = popup) {
             is ActionPopupState.OpenInGallery -> {
-                Surface(
-                    onClick = {
-                        PrintMediaExporter.openInSystemGallery(context, active.mediaUri)
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    color = colorScheme.surface,
-                    border = BorderStroke(1.dp, palette.accentAmber.copy(alpha = 0.6f)),
-                    shadowElevation = 10.dp,
-                    modifier = Modifier.testTag("open_in_gallery_pill")
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+                    label = "open_gallery_pill_scale"
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = neutralTint,
+                            isDark = palette.isDark,
+                            accentRimColor = palette.accentAmber,
+                            shadowRadius = if (isPressed) 4.dp else 10.dp,
+                            shadowAlpha = if (palette.isDark) 0.38f else 0.16f
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button
+                        ) {
+                            PrintMediaExporter.openInSystemGallery(context, active.mediaUri)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .testTag("open_in_gallery_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -114,7 +155,7 @@ fun FloatingActionPopupPill(
                             text = stringResource(R.string.open_in_gallery),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = colorScheme.onSurface,
+                            color = palette.settingsInk,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -123,7 +164,7 @@ fun FloatingActionPopupPill(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = stringResource(R.string.open_in_gallery),
-                            tint = palette.accentAmber.copy(alpha = 0.9f),
+                            tint = palette.accentAmber.copy(alpha = 0.92f),
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -131,22 +172,45 @@ fun FloatingActionPopupPill(
             }
 
             is ActionPopupState.Message -> {
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = colorScheme.surface,
-                    border = BorderStroke(1.dp, colorScheme.outline),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.testTag("action_message_pill")
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.95f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+                    label = "action_message_pill_scale"
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = neutralTint,
+                            isDark = palette.isDark,
+                            accentRimColor = if (active.isError) ShutterRed else null,
+                            shadowRadius = if (isPressed) 4.dp else 9.dp,
+                            shadowAlpha = if (palette.isDark) 0.36f else 0.14f
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onDismiss
+                        )
+                        .padding(horizontal = 18.dp, vertical = 11.dp)
+                        .testTag("action_message_pill")
                 ) {
                     Text(
                         text = active.text,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurface,
+                        color = palette.settingsInk,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

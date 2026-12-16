@@ -52,15 +52,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -69,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +90,7 @@ import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LocalRetCamPalette
 import com.example.ui.theme.PureWhite
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -102,19 +107,32 @@ fun ProTopBarHistogram(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     width: Dp = 74.dp,
-    height: Dp = 40.dp
+    height: Dp = 40.dp,
+    hudGlassStyle: Boolean = false
 ) {
     val palette = LocalRetCamPalette.current
-    val bgColor = if (palette.isDark) Color(0xFF202227) else Color(0xFFE8E3D7)
-    val borderColor = if (palette.isDark) Color(0xFF9EA2AA) else Color(0xFF2B2B2F)
-    val gridColor = if (palette.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.10f)
+    val bgColor = when {
+        hudGlassStyle -> Color(0xFF101216).copy(alpha = 0.42f)
+        palette.isDark -> Color(0xFF202227)
+        else -> Color(0xFFE8E3D7)
+    }
+    val borderColor = when {
+        hudGlassStyle -> Color.White.copy(alpha = 0.28f)
+        palette.isDark -> Color(0xFF9EA2AA)
+        else -> Color(0xFF2B2B2F)
+    }
+    val gridColor = if (hudGlassStyle || palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.10f)
+    }
 
     Box(
         modifier = modifier
             .size(width = width, height = height)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(if (hudGlassStyle) 9.dp else 7.dp))
             .background(bgColor)
-            .border(1.1.dp, borderColor, RoundedCornerShape(7.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(if (hudGlassStyle) 9.dp else 7.dp))
             .clickable(onClick = onClick)
             .semantics { contentDescription = "Live histogram: ${mode.label}. Tap to cycle mode." }
             .padding(horizontal = 2.dp, vertical = 2.dp)
@@ -124,7 +142,6 @@ fun ProTopBarHistogram(
             val w = size.width
             val h = size.height
 
-            // Subtle vertical quarter gridlines matching the camera histogram meter
             for (i in 1..3) {
                 val gx = w * (i / 4f)
                 drawLine(
@@ -164,7 +181,16 @@ fun ProTopBarHistogram(
                 drawPath(linePath, color = strokeColor, style = Stroke(width = 1.35f, cap = StrokeCap.Round))
             }
 
-            if (mode == HistogramMode.RGB) {
+            if (hudGlassStyle) {
+                if (mode == HistogramMode.RGB) {
+                    drawCurve(data.blue, Color(0xFF60A5FA).copy(alpha = 0.85f), Color(0xFF3B82F6).copy(alpha = 0.16f))
+                    drawCurve(data.green, Color(0xFF4ADE80).copy(alpha = 0.85f), Color(0xFF22C55E).copy(alpha = 0.16f))
+                    drawCurve(data.red, Color(0xFFF87171).copy(alpha = 0.88f), Color(0xFFEF4444).copy(alpha = 0.16f))
+                    drawCurve(data.luma, PureWhite.copy(alpha = 0.92f), PureWhite.copy(alpha = 0.28f))
+                } else {
+                    drawCurve(data.luma, PureWhite.copy(alpha = 0.95f), PureWhite.copy(alpha = 0.34f))
+                }
+            } else if (mode == HistogramMode.RGB) {
                 drawCurve(data.blue, Color(0xFF3B82F6), Color(0xFF3B82F6).copy(alpha = 0.20f))
                 drawCurve(data.green, Color(0xFF22C55E), Color(0xFF22C55E).copy(alpha = 0.20f))
                 drawCurve(data.red, Color(0xFFEF4444), Color(0xFFEF4444).copy(alpha = 0.22f))
@@ -177,16 +203,20 @@ fun ProTopBarHistogram(
 }
 
 /**
- * Sleek dark charcoal Pro Mode control strip sitting directly below the viewfinder:
- * - 5 Core Controls: ISO, SHUTTER, EV, MF, WB (each with independent Auto toggle)
- * - Fine horizontal tick-slider with amber center needle & tactile haptic detents
- * - Compact per-setting AUTO toggle pill + Assists/Tools button for Peaking, Level, Metering, AEB/Intervalometer, LUTs
+ * Sleek dark charcoal Pro Mode Liquid Glass control strip inside the dark viewfinder bay:
+ * - 5 Liquid Glass parameter pills: ISO, SHUTTER, EV, MF, WB (each with independent Auto toggle)
+ * - Flanking row above the seam: AUTO/Tools on left + compact single-layer LED counter on right,
+ *   leaving the center clear for the seam-straddling [ProCoreSeamDial].
  */
 @Composable
 fun ProCoreControlStrip(
     settings: ProSettings,
     capabilities: CameraHardwareCapabilities,
     selectedControl: ProCoreControl,
+    remainingShots: Int,
+    shotFlickerTriggerId: Long,
+    shotCounterDesc: String,
+    onShotCounterClick: () -> Unit,
     onSelectControl: (ProCoreControl) -> Unit,
     onToggleAuto: (ProCoreControl) -> Unit,
     onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit,
@@ -196,10 +226,6 @@ fun ProCoreControlStrip(
 ) {
     val haptics = LocalHapticFeedback.current
     val isSelectedAuto = settings.isCoreControlAuto(selectedControl)
-    val currentNormalized = remember(settings, capabilities, selectedControl) {
-        normalizedValueForControl(selectedControl, settings, capabilities)
-    }
-
     val hasActiveExtraAssist = settings.intervalometerEnabled ||
         settings.captureFormat == ProCaptureFormat.RAW_DNG
 
@@ -208,279 +234,378 @@ fun ProCoreControlStrip(
             .fillMaxWidth()
             .testTag("pro_core_control_strip")
     ) {
-        val isNarrow = maxWidth < 360.dp
-        val labelFontSize = if (isNarrow) 8.5.sp else 9.5.sp
-        val valueFontSize = if (isNarrow) 11.5.sp else 13.sp
-        val horizontalPad = if (isNarrow) 8.dp else 12.dp
+        val isVeryNarrow = maxWidth < 340.dp
+        val isNarrow = maxWidth < 370.dp
+        val pillLabelSize = if (isNarrow) 10.sp else 11.sp
+        val horizontalPad = if (isNarrow) 10.dp else 14.dp
+        val centerSpacerWidth = when {
+            isVeryNarrow -> 150.dp
+            isNarrow -> 162.dp
+            else -> 184.dp
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPad),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // 1. Five Core Pro Readout Columns: ISO | SHUTTER | EV | MF | WB
+            // 1. Five Liquid Glass Parameter Pills: ISO | SHUTTER | EV | MF | WB
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ProCoreControl.entries.forEach { control ->
                     val isSelected = control == selectedControl
                     val isAuto = settings.isCoreControlAuto(control)
-                    val valueText = settings.formattedCoreValue(control)
-                    val labelColor by animateColorAsState(
-                        targetValue = if (isSelected) LedAmber else Color(0xFF96969E),
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                        label = "pro_col_label_${control.name}"
+                    val interaction = remember { MutableInteractionSource() }
+                    val isPressed by interaction.collectIsPressedAsState()
+                    val pillScale by animateFloatAsState(
+                        targetValue = if (isPressed) 0.93f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+                        label = "pro_pill_scale_${control.name}"
                     )
-                    val valueColor by animateColorAsState(
+                    val pillTint by animateColorAsState(
                         targetValue = when {
-                            isSelected && !isAuto -> PureWhite
-                            isSelected && isAuto -> LedAmber
-                            !isAuto -> PureWhite.copy(alpha = 0.92f)
-                            else -> Color(0xFFB5B5BD)
+                            isSelected -> Color(0xFF4B301E).copy(alpha = 0.88f)
+                            else -> Color(0xFF282A30).copy(alpha = 0.80f)
                         },
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                        label = "pro_col_val_${control.name}"
+                        animationSpec = LiquidGlassSpringSpecColor,
+                        label = "pro_pill_tint_${control.name}"
                     )
-                    val indicatorWidth by animateDpAsState(
-                        targetValue = if (isSelected) 18.dp else 0.dp,
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-                        label = "pro_col_indicator_w_${control.name}"
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) PureWhite else Color(0xFFD0D2DA),
+                        animationSpec = LiquidGlassSpringSpecColor,
+                        label = "pro_pill_text_${control.name}"
                     )
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val weightVal = if (control == ProCoreControl.SHUTTER) 1.32f else 0.92f
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
+                            .weight(weightVal)
+                            .height(31.dp)
+                            .graphicsLayer {
+                                scaleX = pillScale
+                                scaleY = pillScale
+                            }
+                            .retCamLiquidGlass(
+                                shape = CircleShape,
+                                tint = pillTint,
+                                isDark = true,
+                                accentRimColor = if (isSelected) Color(0xFFE87A3E) else null,
+                                shadowRadius = if (isPressed) 2.dp else 6.dp,
+                                shadowAlpha = 0.32f,
+                                highlightAlpha = if (isSelected) 0.65f else 0.44f
+                            )
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null
+                            ) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (isSelected) {
-                                    // Tapping an already-selected column toggles its per-setting Auto mode
                                     onToggleAuto(control)
                                 } else {
                                     onSelectControl(control)
                                 }
                             }
-                            .padding(horizontal = 2.dp, vertical = 3.dp)
+                            .padding(horizontal = 4.dp)
                             .testTag("pro_core_col_${control.name.lowercase()}")
                     ) {
-                        Text(
-                            text = control.label,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = labelFontSize,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            letterSpacing = if (isNarrow) 0.3.sp else 0.6.sp,
-                            color = labelColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = valueText,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = valueFontSize,
-                            fontWeight = FontWeight.Bold,
-                            color = valueColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(indicatorWidth)
-                                .height(2.dp)
-                                .clip(CircleShape)
-                                .background(LedAmber)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (!isAuto) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.5.dp)
+                                        .clip(CircleShape)
+                                        .background(LedAmber)
+                                )
+                            }
+                            Text(
+                                text = control.label,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = pillLabelSize,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                letterSpacing = 0.3.sp,
+                                color = textColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
 
-        // 2. Per-Setting AUTO pill + Fine Horizontal Precision Tick-Slider + Assists/Tools button
-        val autoInteraction = remember { MutableInteractionSource() }
-        val autoPressed by autoInteraction.collectIsPressedAsState()
-        val autoScale by animateFloatAsState(
-            targetValue = if (autoPressed) 0.93f else 1f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
-            label = "pro_auto_scale"
-        )
-        val autoBg by animateColorAsState(
-            targetValue = if (isSelectedAuto) LedAmber else Color(0xFF2B2B30),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_auto_bg"
-        )
-        val autoBorder by animateColorAsState(
-            targetValue = if (isSelectedAuto) LedAmber else Color(0xFF42424A),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_auto_border"
-        )
-        val autoText by animateColorAsState(
-            targetValue = if (isSelectedAuto) Color(0xFF1A1A1C) else Color(0xFFD0D0D8),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_auto_text"
-        )
-
-        val toolsInteraction = remember { MutableInteractionSource() }
-        val toolsPressed by toolsInteraction.collectIsPressedAsState()
-        val toolsScale by animateFloatAsState(
-            targetValue = if (toolsPressed) 0.93f else 1f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
-            label = "pro_tools_scale"
-        )
-        val toolsBg by animateColorAsState(
-            targetValue = if (hasActiveExtraAssist) Color(0xFF2F2A1F) else Color(0xFF2B2B30),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_tools_bg"
-        )
-        val toolsBorder by animateColorAsState(
-            targetValue = if (hasActiveExtraAssist) LedAmber.copy(alpha = 0.7f) else Color(0xFF42424A),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_tools_border"
-        )
-        val toolsTint by animateColorAsState(
-            targetValue = if (hasActiveExtraAssist) LedAmber else Color(0xFFD0D0D8),
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-            label = "pro_tools_tint"
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Independent per-setting AUTO toggle for the currently selected control
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = autoBg,
-                modifier = Modifier
-                    .height(30.dp)
-                    .graphicsLayer {
-                        scaleX = autoScale
-                        scaleY = autoScale
-                    }
-                    .border(
-                        width = 1.dp,
-                        color = autoBorder,
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(
-                        interactionSource = autoInteraction,
-                        indication = null
-                    ) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleAuto(selectedControl)
-                    }
-                    .testTag("pro_core_auto_toggle")
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 9.dp)
-                ) {
-                    Text(
-                        text = "AUTO",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.6.sp,
-                        color = autoText,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // Fine horizontal precision tick-slider (directly matching the mockup's graduated ruler)
-            ProPrecisionTickSlider(
-                normalizedValue = currentNormalized,
-                isAuto = isSelectedAuto,
-                onScrub = { newNorm ->
-                    applyNormalizedControlValue(
-                        control = selectedControl,
-                        normalized = newNorm,
-                        capabilities = capabilities,
-                        onUpdateSettings = onUpdateSettings
-                    )
+            // 2. Flanking Row inside the dark bay right above the seam:
+            // AUTO/Tools (left) + open center bay for seam-straddling dial + Single-Layer 8 LED Counter (right)
+            val autoInteraction = remember { MutableInteractionSource() }
+            val autoPressed by autoInteraction.collectIsPressedAsState()
+            val autoScale by animateFloatAsState(
+                targetValue = if (autoPressed) 0.93f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+                label = "pro_auto_scale"
+            )
+            val autoBg by animateColorAsState(
+                targetValue = if (isSelectedAuto) {
+                    Color(0xFFE87A3E).copy(alpha = 0.88f)
+                } else {
+                    Color(0xFF282A30).copy(alpha = 0.82f)
                 },
-                onDraggingChanged = { dragging ->
-                    if (selectedControl == ProCoreControl.MF) {
-                        onMfDraggingChanged(dragging)
-                    } else if (!dragging) {
-                        onMfDraggingChanged(false)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
+                animationSpec = LiquidGlassSpringSpecColor,
+                label = "pro_auto_bg"
+            )
+            val autoText by animateColorAsState(
+                targetValue = if (isSelectedAuto) PureWhite else Color(0xFFD5D7DE),
+                animationSpec = LiquidGlassSpringSpecColor,
+                label = "pro_auto_text"
             )
 
-            // Compact Assists / Pro Tools trigger (Peaking, Level, Metering, Lock, Zebra, AEB/Intervalometer, LUTs)
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = toolsBg,
+            val toolsInteraction = remember { MutableInteractionSource() }
+            val toolsPressed by toolsInteraction.collectIsPressedAsState()
+            val toolsScale by animateFloatAsState(
+                targetValue = if (toolsPressed) 0.93f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+                label = "pro_tools_scale"
+            )
+            val toolsBg by animateColorAsState(
+                targetValue = if (hasActiveExtraAssist) {
+                    Color(0xFF4B301E).copy(alpha = 0.88f)
+                } else {
+                    Color(0xFF282A30).copy(alpha = 0.82f)
+                },
+                animationSpec = LiquidGlassSpringSpecColor,
+                label = "pro_tools_bg"
+            )
+
+            Row(
                 modifier = Modifier
-                    .height(30.dp)
-                    .graphicsLayer {
-                        scaleX = toolsScale
-                        scaleY = toolsScale
-                    }
-                    .border(
-                        width = 1.dp,
-                        color = toolsBorder,
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable(
-                        interactionSource = toolsInteraction,
-                        indication = null
-                    ) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenProTools()
-                    }
-                    .testTag("pro_tools_button")
+                    .fillMaxWidth()
+                    .padding(bottom = 3.dp)
+                    .height(32.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                // Left slot: AUTO pill + compact Tune button
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Pro mode assists and tools",
-                        tint = toolsTint,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(28.dp)
+                            .graphicsLayer {
+                                scaleX = autoScale
+                                scaleY = autoScale
+                            }
+                            .retCamLiquidGlass(
+                                shape = CircleShape,
+                                tint = autoBg,
+                                isDark = !isSelectedAuto,
+                                accentRimColor = if (isSelectedAuto) Color(0xFFE87A3E) else null,
+                                shadowRadius = if (autoPressed) 2.dp else 5.dp,
+                                shadowAlpha = 0.28f
+                            )
+                            .clickable(
+                                interactionSource = autoInteraction,
+                                indication = null
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAuto(selectedControl)
+                            }
+                            .padding(horizontal = 9.dp)
+                            .testTag("pro_core_auto_toggle")
+                    ) {
+                        Text(
+                            text = "AUTO",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            color = autoText,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .graphicsLayer {
+                                scaleX = toolsScale
+                                scaleY = toolsScale
+                            }
+                            .retCamLiquidGlass(
+                                shape = CircleShape,
+                                tint = toolsBg,
+                                isDark = true,
+                                accentRimColor = if (hasActiveExtraAssist) Color(0xFFE87A3E) else null,
+                                shadowRadius = if (toolsPressed) 2.dp else 5.dp,
+                                shadowAlpha = 0.28f
+                            )
+                            .clickable(
+                                interactionSource = toolsInteraction,
+                                indication = null
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenProTools()
+                            }
+                            .testTag("pro_tools_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Pro mode assists and tools",
+                            tint = if (hasActiveExtraAssist) LedAmber else Color(0xFFE2E4EC),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(centerSpacerWidth))
+
+                // Right slot: Compact Single-Layer 8 LED Counter (48.dp touch target centered in 32.dp visual slot)
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Box(
+                        modifier = Modifier.layout { measurable, constraints ->
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+                            )
+                            val slotH = 32.dp.roundToPx()
+                            layout(placeable.width, slotH) {
+                                placeable.placeRelative(0, (slotH - placeable.height) / 2)
+                            }
+                        }
+                    ) {
+                        SevenSegmentLedCounter(
+                            count = remainingShots,
+                            flickerTriggerId = shotFlickerTriggerId,
+                            contentDesc = shotCounterDesc,
+                            compactSingleLayer = true,
+                            onClick = onShotCounterClick
+                        )
+                    }
                 }
             }
-        }
         }
     }
 }
 
+/**
+ * Standalone Pro Mode scroller wheel designed to straddle the horizontal seam between the matte
+ * dark charcoal viewfinder bay and the warm off-white lower camera deck.
+ */
 @Composable
-private fun ProPrecisionTickSlider(
-    normalizedValue: Float,
-    isAuto: Boolean,
-    onScrub: (Float) -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
+fun ProCoreSeamDial(
+    settings: ProSettings,
+    capabilities: CameraHardwareCapabilities,
+    selectedControl: ProCoreControl,
+    onToggleAuto: (ProCoreControl) -> Unit,
+    onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit,
+    onMfDraggingChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val isSelectedAuto = settings.isCoreControlAuto(selectedControl)
+    val currentNormalized = remember(settings, capabilities, selectedControl) {
+        normalizedValueForControl(selectedControl, settings, capabilities)
+    }
+    val dialStops = remember(selectedControl, capabilities) {
+        scaleStopsForControl(selectedControl, capabilities)
+    }
+    val centerDisplayLabel = remember(selectedControl, settings, isSelectedAuto) {
+        if (isSelectedAuto) {
+            "AUTO"
+        } else {
+            when (selectedControl) {
+                ProCoreControl.ISO -> "${settings.isoValue}"
+                ProCoreControl.SHUTTER -> settings.formattedShutterShort()
+                ProCoreControl.EV -> settings.formattedEv()
+                ProCoreControl.MF -> settings.formattedFocusShort()
+                ProCoreControl.WB -> "${settings.wbKelvin}K"
+            }
+        }
+    }
+
+    GraduatedHardwareScaleDial(
+        normalizedValue = currentNormalized,
+        centerLabel = centerDisplayLabel,
+        stops = dialStops,
+        accentColor = if (isSelectedAuto) Color(0xFFE87A3E).copy(alpha = 0.78f) else LedAmber,
+        onScrub = { newNorm ->
+            applyNormalizedControlValue(
+                control = selectedControl,
+                normalized = newNorm,
+                capabilities = capabilities,
+                onUpdateSettings = onUpdateSettings
+            )
+        },
+        onDoubleTap = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onToggleAuto(selectedControl)
+        },
+        onDraggingChanged = { dragging ->
+            if (selectedControl == ProCoreControl.MF) {
+                onMfDraggingChanged(dragging)
+            } else if (!dragging) {
+                onMfDraggingChanged(false)
+            }
+        },
+        modifier = modifier.testTag("pro_precision_tick_slider")
+    )
+}
+
+/**
+ * Anchor stop along a [GraduatedHardwareScaleDial] ruler (`norm` in `0f..1f`, or slightly outside
+ * for decorative end references such as `0.5x` on the Zoom wheel).
+ */
+data class DialStop(
+    val norm: Float,
+    val label: String
+)
+
+/**
+ * Fixed-center Liquid Glass lens & fixed vertical amber indicator stick over a horizontally
+ * scrolling graduated tick + numeric label track, used across Zoom, ISO, Shutter, EV, MF, and WB.
+ */
+@Composable
+fun GraduatedHardwareScaleDial(
+    normalizedValue: Float,
+    centerLabel: String,
+    stops: List<DialStop>,
+    accentColor: Color,
+    onScrub: (Float) -> Unit,
+    onDoubleTap: () -> Unit,
+    onDraggingChanged: (Boolean) -> Unit = {},
+    indicatorColor: Color = LedAmber,
+    trackSpanMultiplier: Float = 1.95f,
+    clampTicksToBounds: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val tiltState = LocalLiquidGlassTilt.current
     var widthPx by remember { mutableFloatStateOf(1f) }
-    var lastDetent by remember { mutableIntStateOf((normalizedValue * 36f).roundToInt()) }
+    var lastDetent by remember { mutableIntStateOf((normalizedValue * 32f).roundToInt()) }
     val latestOnScrub by rememberUpdatedState(onScrub)
+    val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val latestOnDragChanged by rememberUpdatedState(onDraggingChanged)
     val latestNorm by rememberUpdatedState(normalizedValue)
 
+    // Ruler travel span in pixels so adjacent stops frame comfortably beside the center lens
+    val trackSpanPx = (widthPx * trackSpanMultiplier).coerceAtLeast(160f)
+
     fun dispatchNorm(raw: Float) {
         val clamped = raw.coerceIn(0f, 1f)
-        val detent = (clamped * 36f).roundToInt()
+        val detent = (clamped * 32f).roundToInt()
         if (detent != lastDetent) {
             lastDetent = detent
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -489,74 +614,348 @@ private fun ProPrecisionTickSlider(
     }
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
+            .shadow(
+                elevation = 7.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.28f),
+                spotColor = Color.Black.copy(alpha = 0.34f),
+                clip = false
+            )
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0E0F13), Color(0xFF16181D), Color(0xFF111216))
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.08f))
+                ),
+                shape = CircleShape
+            )
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    dispatchNorm(offset.x / widthPx)
-                }
+            .pointerInput(trackSpanPx) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        val deltaNorm = (offset.x - widthPx * 0.5f) / trackSpanPx
+                        dispatchNorm(latestNorm + deltaNorm)
+                    },
+                    onDoubleTap = {
+                        latestOnDoubleTap()
+                    }
+                )
             }
-            .pointerInput(Unit) {
+            .pointerInput(trackSpanPx) {
                 var workingNorm = latestNorm
                 detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        workingNorm = (startOffset.x / widthPx).coerceIn(0f, 1f)
+                    onDragStart = {
+                        workingNorm = latestNorm
                         latestOnDragChanged(true)
-                        dispatchNorm(workingNorm)
                     },
                     onDragEnd = { latestOnDragChanged(false) },
                     onDragCancel = { latestOnDragChanged(false) },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        workingNorm = (workingNorm + dragAmount / widthPx).coerceIn(0f, 1f)
+                        // Dragging left moves the ruler left, bringing higher stops under the fixed center lens
+                        workingNorm = (workingNorm - dragAmount / trackSpanPx).coerceIn(0f, 1f)
                         dispatchNorm(workingNorm)
                     }
                 )
             }
-            .testTag("pro_precision_tick_slider"),
-        contentAlignment = Alignment.Center
     ) {
+        // 1. Scrolling tick marks & dots track (visible cleanly through the fixed glass lens)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val baseY = h * 0.86f
-            val totalTicks = 45
-            val stepX = w / (totalTicks - 1).toFloat()
+            val centerX = w * 0.5f
+            val dotY = h * 0.72f
+            val currentNorm = normalizedValue.coerceIn(0f, 1f)
+            val halfW = (w * 0.48f).coerceAtLeast(1f)
 
-            for (i in 0 until totalTicks) {
-                val x = i * stepX
-                val isMajor = i % 5 == 0
-                val distFromCenter = abs((i / (totalTicks - 1).toFloat()) - 0.5f) * 2f
-                val edgeFade = (1f - (distFromCenter * distFromCenter * 0.72f)).coerceIn(0.15f, 1f)
-                val tickHeight = if (isMajor) h * 0.44f else h * 0.24f
+            // Subtle minor dots every 0.025 normalized steps
+            val step = 0.025f
+            var r = if (clampTicksToBounds) 0f else -0.25f
+            val maxR = if (clampTicksToBounds) 1.001f else 1.251f
+            var idx = 0
+            while (r <= maxR) {
+                val x = centerX + (r - currentNorm) * trackSpanPx
+                if (x in 4f..(w - 4f)) {
+                    val edgeFactor = (1f - (abs(x - centerX) / halfW).pow(1.6f)).coerceIn(0.08f, 1f)
+                    val isMajorTick = idx % 4 == 0
+                    if (isMajorTick) {
+                        val tickH = 4.5.dp.toPx()
+                        drawLine(
+                            color = PureWhite.copy(alpha = 0.72f * edgeFactor),
+                            start = Offset(x, dotY - tickH * 0.5f),
+                            end = Offset(x, dotY + tickH * 0.5f),
+                            strokeWidth = 1.4.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    } else {
+                        drawCircle(
+                            color = PureWhite.copy(alpha = 0.46f * edgeFactor),
+                            radius = 1.1.dp.toPx(),
+                            center = Offset(x, dotY)
+                        )
+                    }
+                }
+                r += step
+                idx++
+            }
 
+            // Extra crisp major tick bar right at each DialStop anchor
+            stops.forEach { stop ->
+                val x = centerX + (stop.norm - currentNorm) * trackSpanPx
+                if (x in 4f..(w - 4f)) {
+                    val edgeFactor = (1f - (abs(x - centerX) / halfW).pow(1.6f)).coerceIn(0.10f, 1f)
+                    val tickH = 6.5.dp.toPx()
+                    drawLine(
+                        color = PureWhite.copy(alpha = 0.86f * edgeFactor),
+                        start = Offset(x, dotY - tickH * 0.55f),
+                        end = Offset(x, dotY + tickH * 0.45f),
+                        strokeWidth = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+
+        // 2. Scrolling numeric/stop labels positioned in upper track outside the center readout zone
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val totalW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val centerX = totalW * 0.5f
+            val currentNorm = normalizedValue.coerceIn(0f, 1f)
+            val hideRadiusPx = totalW * 0.22f
+            val edgeFadeStart = totalW * 0.26f
+            val edgeFadeEnd = totalW * 0.48f
+
+            stops.forEach { stop ->
+                val x = centerX + (stop.norm - currentNorm) * trackSpanPx
+                val distFromCenter = abs(x - centerX)
+                if (distFromCenter > hideRadiusPx && x in 8f..(totalW - 8f)) {
+                    val centerClearAlpha = ((distFromCenter - hideRadiusPx) / (totalW * 0.08f)).coerceIn(0f, 1f)
+                    val edgeAlpha = (1f - ((distFromCenter - edgeFadeStart) / (edgeFadeEnd - edgeFadeStart).coerceAtLeast(1f))).coerceIn(0f, 1f)
+                    val labelAlpha = (centerClearAlpha * edgeAlpha * 0.72f).coerceIn(0f, 0.72f)
+                    if (labelAlpha > 0.03f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = 6.dp)
+                                .graphicsLayer {
+                                    translationX = x - 22.dp.toPx()
+                                    alpha = labelAlpha
+                                }
+                                .width(44.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stop.label,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFD2D5DF),
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. FIXED centered frosted Liquid Glass lens bubble + FIXED vertical amber center stick
+        Box(
+            modifier = Modifier
+                .width(86.dp)
+                .height(40.dp)
+                .clip(CircleShape)
+        ) {
+            // Clear-centered optical Liquid Glass lens overlay (so scrolling ticks remain visible underneath!)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val outline = CircleShape.createOutline(size, layoutDirection, this)
+                val topSheenH = h * 0.46f
+
+                // Subtle translucent glass tint (light refraction edge, clear center)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.14f)
+                        ),
+                        center = Offset(w * 0.5f, h * 0.5f),
+                        radius = w * 0.56f
+                    )
+                )
+                // Upper curved specular lens gloss
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.26f),
+                            Color.White.copy(alpha = 0.06f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = topSheenH
+                    ),
+                    size = androidx.compose.ui.geometry.Size(w, topSheenH)
+                )
+                // Lower inner caustic bounce
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.14f)
+                        ),
+                        startY = h * 0.72f,
+                        endY = h
+                    ),
+                    topLeft = Offset(0f, h * 0.72f),
+                    size = androidx.compose.ui.geometry.Size(w, h * 0.28f)
+                )
+
+                // FIXED vertical amber center indicator stick rising from the bottom edge
+                val stickTop = h * 0.44f
+                val stickBottom = h - 2.dp.toPx()
                 drawLine(
-                    color = PureWhite.copy(alpha = (if (isMajor) 0.78f else 0.44f) * edgeFade),
-                    start = Offset(x, baseY - tickHeight),
-                    end = Offset(x, baseY),
-                    strokeWidth = if (isMajor) 2.2f else 1.4f,
+                    color = indicatorColor.copy(alpha = 0.34f),
+                    start = Offset(w * 0.5f, stickTop),
+                    end = Offset(w * 0.5f, stickBottom),
+                    strokeWidth = 6.dp.toPx(),
                     cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = indicatorColor,
+                    start = Offset(w * 0.5f, stickTop),
+                    end = Offset(w * 0.5f, stickBottom),
+                    strokeWidth = 2.4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                // Gyroscope-reactive crisp 1.dp specular glass lens rim
+                val tilt = tiltState.value
+                val halfW = w * 0.5f
+                val halfH = h * 0.5f
+                val halfDiag = kotlin.math.hypot(halfW, halfH).coerceAtLeast(1f)
+                val vx = (tilt.x * 0.90f).coerceIn(-1f, 1f)
+                val vy = (tilt.y * 0.85f - 0.38f).coerceIn(-1f, 1f)
+                val vLen = kotlin.math.hypot(vx, vy).coerceAtLeast(0.01f)
+                val ux = vx / vLen
+                val uy = vy / vLen
+                drawOutline(
+                    outline = outline,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.88f),
+                            Color.White.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.48f)
+                        ),
+                        start = Offset(halfW + ux * halfDiag, halfH + uy * halfDiag),
+                        end = Offset(halfW - ux * halfDiag, halfH - uy * halfDiag)
+                    ),
+                    style = Stroke(width = 1.9.dp.toPx())
                 )
             }
 
-            // Active amber indicator needle
-            val needleX = (normalizedValue.coerceIn(0f, 1f) * w)
-            val needleColor = if (isAuto) LedAmber.copy(alpha = 0.58f) else LedAmber
-            drawLine(
-                color = needleColor,
-                start = Offset(needleX, h * 0.14f),
-                end = Offset(needleX, baseY + 1f),
-                strokeWidth = 3.8f,
-                cap = StrokeCap.Round
+            // Crisp active value readout anchored in the top half of the fixed center glass lens
+            Text(
+                text = centerLabel,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 5.dp)
             )
-            // Soft warm halo around needle
-            drawLine(
-                color = needleColor.copy(alpha = 0.26f),
-                start = Offset(needleX, h * 0.14f),
-                end = Offset(needleX, baseY + 1f),
-                strokeWidth = 9f,
-                cap = StrokeCap.Round
-            )
+        }
+    }
+}
+
+fun scaleStopsForControl(
+    control: ProCoreControl,
+    capabilities: CameraHardwareCapabilities
+): List<DialStop> {
+    return when (control) {
+        ProCoreControl.ISO -> {
+            val isoMin = capabilities.isoRange.first.coerceAtLeast(1)
+            val isoMax = capabilities.isoRange.last.coerceAtLeast(isoMin + 1)
+            val minLog = ln(isoMin.toDouble())
+            val maxLog = ln(isoMax.toDouble())
+            val span = (maxLog - minLog).coerceAtLeast(0.01)
+            listOf(50, 100, 200, 400, 800, 1600, 3200, 6400)
+                .filter { it in isoMin..isoMax }
+                .ifEmpty { listOf(isoMin, isoMax) }
+                .map { iso ->
+                    val norm = ((ln(iso.toDouble()) - minLog) / span).toFloat().coerceIn(0f, 1f)
+                    DialStop(norm, "$iso")
+                }
+        }
+
+        ProCoreControl.SHUTTER -> {
+            val sMin = capabilities.shutterRangeNs.first.coerceAtLeast(1_000L)
+            val sMax = capabilities.shutterRangeNs.last.coerceAtLeast(sMin + 1_000L)
+            val minLog = ln(sMin.toDouble())
+            val maxLog = ln(sMax.toDouble())
+            val span = (maxLog - minLog).coerceAtLeast(0.01)
+            val candidates = listOf(
+                500_000L to "1/2000",
+                2_000_000L to "1/500",
+                8_000_000L to "1/125",
+                33_333_333L to "1/30",
+                125_000_000L to "1/8",
+                500_000_000L to "0.5\"",
+                1_000_000_000L to "1\""
+            ).filter { it.first in sMin..sMax }
+            candidates.ifEmpty {
+                listOf(sMin to "FAST", sMax to "SLOW")
+            }.map { (ns, label) ->
+                val norm = ((ln(ns.toDouble()) - minLog) / span).toFloat().coerceIn(0f, 1f)
+                DialStop(norm, label)
+            }
+        }
+
+        ProCoreControl.EV -> {
+            val minEv = capabilities.evRangeStops.start.coerceAtMost(-0.33f)
+            val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
+            val span = (maxEv - minEv).coerceAtLeast(0.1f)
+            listOf(-2f, -1f, 0f, 1f, 2f)
+                .filter { it in minEv..maxEv }
+                .map { ev ->
+                    val norm = ((ev - minEv) / span).coerceIn(0f, 1f)
+                    val label = when {
+                        abs(ev) < 0.05f -> "0.0"
+                        ev > 0f -> String.format(Locale.US, "+%.0f", ev)
+                        else -> String.format(Locale.US, "%.0f", ev)
+                    }
+                    DialStop(norm, label)
+                }
+        }
+
+        ProCoreControl.MF -> listOf(
+            DialStop(0f, "∞"),
+            DialStop(0.25f, "2M"),
+            DialStop(0.50f, "1M"),
+            DialStop(0.75f, "0.4M"),
+            DialStop(1f, "MACRO")
+        )
+
+        ProCoreControl.WB -> {
+            val minK = ProSettings.MIN_WB_KELVIN.toFloat()
+            val span = (ProSettings.MAX_WB_KELVIN - ProSettings.MIN_WB_KELVIN).toFloat()
+            listOf(2500, 3200, 4500, 5500, 6500, 7500).map { k ->
+                DialStop(((k - minK) / span).coerceIn(0f, 1f), "${k}K")
+            }
         }
     }
 }

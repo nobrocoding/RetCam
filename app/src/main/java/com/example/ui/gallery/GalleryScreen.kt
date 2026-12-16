@@ -131,7 +131,6 @@ import com.example.data.local.PrintEntity
 import com.example.data.model.AspectFormat
 import com.example.data.repository.PrintRepository
 import com.example.ui.components.FloatingActionPopupPill
-import com.example.ui.components.LiquidGlassBackdropContainer
 import com.example.ui.components.LiquidGlassCircleButton
 import com.example.ui.components.POLAROID_ASPECT_RATIO
 import com.example.ui.components.retCamLiquidGlass
@@ -366,9 +365,7 @@ fun GalleryScreen(
             .background(Color.Black.copy(alpha = scrimAlpha))
             .testTag("gallery_root_container")
     ) {
-        LiquidGlassBackdropContainer(
-            backgroundColor = palette.settingsBackground,
-            isDark = palette.isDark,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(pullDownNestedScroll)
@@ -379,6 +376,7 @@ fun GalleryScreen(
                     scaleY = scale
                 }
                 .clip(RoundedCornerShape(topStart = topPullCorner, topEnd = topPullCorner))
+                .background(palette.settingsBackground)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1246,11 +1244,17 @@ private fun GalleryBatchActionBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.settingsHeader)
+            .background(
+                if (palette.isDark) Color(0xFF1B1C20).copy(alpha = 0.94f)
+                else Color(0xFFFDFCFA).copy(alpha = 0.95f)
+            )
             .testTag("gallery_batch_action_bar"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HorizontalDivider(color = palette.settingsDivider, thickness = 1.dp)
+        HorizontalDivider(
+            color = if (palette.isDark) Color.White.copy(alpha = 0.10f) else palette.settingsDivider,
+            thickness = 1.dp
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1260,113 +1264,137 @@ private fun GalleryBatchActionBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isViewingRecycleBin) {
-                Button(
-                    onClick = onRestoreSelected,
+                BatchLiquidGlassPillButton(
+                    icon = Icons.Rounded.RestoreFromTrash,
+                    label = stringResource(R.string.gallery_batch_restore, selectedCount),
                     enabled = hasSelection,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.settingsInk,
-                        contentColor = palette.settingsHeader,
-                        disabledContainerColor = palette.settingsBorder,
-                        disabledContentColor = palette.settingsMutedInk
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    isDestructive = false,
+                    onClick = onRestoreSelected,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("gallery_batch_restore_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RestoreFromTrash,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.gallery_batch_restore, selectedCount),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
 
-                Button(
-                    onClick = onRequestPermanentDeleteSelected,
+                BatchLiquidGlassPillButton(
+                    icon = Icons.Rounded.DeleteForever,
+                    label = stringResource(R.string.gallery_batch_delete_permanently, selectedCount),
                     enabled = hasSelection,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ShutterRed,
-                        contentColor = PureWhite,
-                        disabledContainerColor = palette.settingsBorder,
-                        disabledContentColor = palette.settingsMutedInk
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    isDestructive = true,
+                    onClick = onRequestPermanentDeleteSelected,
                     modifier = Modifier
                         .weight(1.25f)
-                        .heightIn(min = 48.dp)
                         .testTag("gallery_batch_delete_permanent_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteForever,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.gallery_batch_delete_permanently, selectedCount),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
             } else {
                 val useBin = recycleBinEnabled
-                Button(
-                    onClick = if (useBin) onMoveToRecycleBin else onRequestPermanentDeleteSelected,
-                    enabled = hasSelection,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ShutterRed,
-                        contentColor = PureWhite,
-                        disabledContainerColor = palette.settingsBorder,
-                        disabledContentColor = palette.settingsMutedInk
+                BatchLiquidGlassPillButton(
+                    icon = if (useBin) Icons.Rounded.DeleteOutline else Icons.Rounded.DeleteForever,
+                    label = stringResource(
+                        if (useBin) R.string.gallery_batch_move_to_bin
+                        else R.string.gallery_batch_delete_permanently,
+                        selectedCount
                     ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    enabled = hasSelection,
+                    isDestructive = true,
+                    onClick = if (useBin) onMoveToRecycleBin else onRequestPermanentDeleteSelected,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag(
                             if (useBin) "gallery_batch_move_to_bin_button"
                             else "gallery_batch_delete_permanent_button"
                         )
-                ) {
-                    Icon(
-                        imageVector = if (useBin) Icons.Rounded.DeleteOutline else Icons.Rounded.DeleteForever,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(
-                            if (useBin) R.string.gallery_batch_move_to_bin
-                            else R.string.gallery_batch_delete_permanently,
-                            selectedCount
-                        ),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun BatchLiquidGlassPillButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    isDestructive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalRetCamPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+        label = "batch_pill_scale"
+    )
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            !enabled && palette.isDark -> Color(0xFF282A30).copy(alpha = 0.65f)
+            !enabled -> Color(0xFFE5E2DA).copy(alpha = 0.75f)
+            isDestructive -> ShutterRed.copy(alpha = 0.90f)
+            palette.isDark -> Color(0xFF34363E).copy(alpha = 0.88f)
+            else -> Color(0xFF28282C).copy(alpha = 0.88f)
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "batch_pill_tint"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> palette.settingsMutedInk.copy(alpha = 0.72f)
+            else -> PureWhite
+        },
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "batch_pill_content"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .retCamLiquidGlass(
+                shape = CircleShape,
+                tint = glassTint,
+                isDark = if (enabled) isDestructive.not() && palette.isDark else palette.isDark,
+                accentRimColor = when {
+                    !enabled -> null
+                    isDestructive -> ShutterRed
+                    else -> null
+                },
+                shadowRadius = if (!enabled || isPressed) 3.dp else 9.dp,
+                shadowAlpha = if (isDestructive && enabled) 0.28f else 0.16f
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

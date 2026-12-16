@@ -188,8 +188,8 @@ data class ProSettings(
     val afLocked: Boolean = false,
     val histogramMode: HistogramMode = HistogramMode.RGB,
     val zebraMode: ZebraMode = ZebraMode.OFF,
-    val compositionOverlay: CompositionOverlay = CompositionOverlay.RULE_OF_THIRDS,
-    val showSpiritLevel: Boolean = true,
+    val compositionOverlay: CompositionOverlay = CompositionOverlay.NONE,
+    val showSpiritLevel: Boolean = false,
 
     // 5. Capture Format (JPEG or RAW) & Interval Shooting
     val captureFormat: ProCaptureFormat = ProCaptureFormat.JPEG,

@@ -325,14 +325,13 @@ fun FilmPackSheet(
         }
     ) {
         val haptics = LocalHapticFeedback.current
-        LiquidGlassBackdropContainer(
-            backgroundColor = sheetBgColor,
-            isDark = palette.isDark,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(sheetBgColor)
                 .animateContentSize(
                     animationSpec = spring(
-                        dampingRatio = 0.85f,
+                        dampingRatio = 0.80f,
                         stiffness = Spring.StiffnessMediumLow
                     )
                 )
@@ -425,23 +424,23 @@ fun FilmPackSheet(
                 transitionSpec = {
                     val movingForward = targetState > initialState
                     val slideSpring = spring<IntOffset>(
-                        dampingRatio = 0.85f,
+                        dampingRatio = 0.80f,
                         stiffness = Spring.StiffnessMediumLow
                     )
                     val fadeSpring = spring<Float>(
-                        dampingRatio = 0.85f,
+                        dampingRatio = 0.80f,
                         stiffness = Spring.StiffnessMediumLow
                     )
                     val enter = slideInHorizontally(
                         animationSpec = slideSpring,
                         initialOffsetX = { fullWidth ->
-                            if (movingForward) fullWidth / 4 else -fullWidth / 4
+                            if (movingForward) fullWidth / 3 else -fullWidth / 3
                         }
                     ) + fadeIn(animationSpec = fadeSpring)
                     val exit = slideOutHorizontally(
                         animationSpec = slideSpring,
                         targetOffsetX = { fullWidth ->
-                            if (movingForward) -fullWidth / 4 else fullWidth / 4
+                            if (movingForward) -fullWidth / 3 else fullWidth / 3
                         }
                     ) + fadeOut(animationSpec = fadeSpring)
                     (enter togetherWith exit).using(
@@ -449,7 +448,7 @@ fun FilmPackSheet(
                             clip = true,
                             sizeAnimationSpec = { _, _ ->
                                 spring(
-                                    dampingRatio = 0.85f,
+                                    dampingRatio = 0.80f,
                                     stiffness = Spring.StiffnessMediumLow
                                 )
                             }
@@ -505,120 +504,22 @@ private fun AppleSlidingSegmentedTabBar(
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalRetCamPalette.current
-    val trackBg = if (palette.isDark) {
-        Color(0xFF282A30).copy(alpha = 0.65f)
-    } else {
-        Color(0xFFE7E5DF).copy(alpha = 0.85f)
-    }
-    val trackBorder = if (palette.isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color(0xFFD5D2CA).copy(alpha = 0.85f)
-    }
-    val activePillTint = if (palette.isDark) {
-        Color(0xFF42454E).copy(alpha = 0.78f)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = 0.90f)
-    }
-
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(CircleShape)
-            .background(trackBg)
-            .border(1.dp, trackBorder, CircleShape)
-            .padding(3.5.dp)
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val segmentWidth = maxWidth / 2f
-            val hasValidSize = segmentWidth > 4.dp && maxHeight > 4.dp
-            val pillOffsetX by animateDpAsState(
-                targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
-                animationSpec = LiquidGlassSpringSpecDp,
-                label = "apple_segmented_pill_offset"
-            )
-
-            // Smoothly gliding Liquid Glass pill indicator behind the active tab
-            if (hasValidSize) {
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(pillOffsetX.roundToPx(), 0) }
-                        .width(segmentWidth)
-                        .fillMaxHeight()
-                        .retCamLiquidGlass(
-                            shape = CircleShape,
-                            tint = activePillTint,
-                            isDark = palette.isDark,
-                            blurRadius = 10.dp,
-                            refractionHeight = 6.dp,
-                            refractionAmount = 12.dp,
-                            shadowRadius = 7.dp,
-                            shadowAlpha = if (palette.isDark) 0.36f else 0.11f
-                        )
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxSize()) {
-                SheetSegmentTabLabel(
-                    label = leftLabel,
-                    selected = selectedIndex == 0,
-                    onClick = { onSelectIndex(0) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("tab_film_packs")
-                )
-                SheetSegmentTabLabel(
-                    label = rightLabel,
-                    selected = selectedIndex == 1,
-                    onClick = { onSelectIndex(1) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("tab_film_pack_creator")
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetSegmentTabLabel(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val textColor by animateColorAsState(
-        targetValue = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-        animationSpec = LiquidGlassSpringSpecColor,
-        label = "segmented_tab_label_color"
-    )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .clip(RoundedCornerShape(9.5.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = textColor,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp)
+    val options = remember(leftLabel, rightLabel) {
+        listOf(
+            Triple(0, leftLabel, "tab_film_packs"),
+            Triple(1, rightLabel, "tab_film_pack_creator")
         )
     }
+    LiquidGlassSegmentedControl(
+        options = options,
+        selected = selectedIndex,
+        onSelect = onSelectIndex,
+        height = 44.dp,
+        fontSize = 14.sp,
+        fontFamily = MaterialTheme.typography.titleSmall.fontFamily ?: SpaceGroteskFontFamily,
+        useAmberPill = false,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -701,7 +602,7 @@ private fun FilmPacksEightShotContent(
             .fillMaxWidth()
             .animateContentSize(
                 animationSpec = spring(
-                    dampingRatio = 0.85f,
+                    dampingRatio = 0.80f,
                     stiffness = Spring.StiffnessMediumLow
                 )
             )

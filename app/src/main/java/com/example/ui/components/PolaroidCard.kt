@@ -344,9 +344,9 @@ fun PrintActionButtonsRow(
 ) {
     val palette = LocalRetCamPalette.current
     val neutralTint = if (palette.isDark) {
-        Color(0xFF282A30).copy(alpha = 0.78f)
+        Color(0xFF282A30).copy(alpha = 0.84f)
     } else {
-        Color(0xFFFDFCFA).copy(alpha = 0.80f)
+        Color(0xFFFDFCFA).copy(alpha = 0.88f)
     }
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -356,7 +356,7 @@ fun PrintActionButtonsRow(
         CircularPrintActionButton(
             icon = Icons.Rounded.DeleteOutline,
             label = stringResource(R.string.action_delete),
-            glassTint = ShutterRed.copy(alpha = 0.88f),
+            glassTint = ShutterRed.copy(alpha = 0.90f),
             iconTint = PureWhite,
             accentRimColor = ShutterRed,
             isDestructive = true,

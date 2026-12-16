@@ -11,6 +11,7 @@ import com.example.data.local.CameraPrefsStore
 import com.example.data.local.PrintEntity
 import com.example.data.model.AspectFormat
 import com.example.data.model.CameraHardwareCapabilities
+import com.example.data.model.CompositionOverlay
 import com.example.data.model.FilmPack
 import com.example.data.model.FlashMode
 import com.example.data.model.HistogramData
@@ -86,6 +87,8 @@ data class CameraUiState(
     val frontScreenFlashActive: Boolean = false,
     val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
     val zoomRatio: Float = 1f,
+    val minZoomRatio: Float = 1f,
+    val maxZoomRatio: Float = 8f,
     val aspectFormat: AspectFormat = AspectFormat.SQUARE_1_1,
     val showFormatBadge: Boolean = false,
     val allFilmPacks: List<FilmPack> = listOf(FilmPack.FallbackPlaceholder),
@@ -94,6 +97,7 @@ data class CameraUiState(
     val packPreviewModels: Map<String, String> = emptyMap(),
     val selectedFilmPack: FilmPack = FilmPack.FallbackPlaceholder,
     val latestPrint: PrintEntity? = null,
+    val recentPrints: List<PrintEntity> = emptyList(),
     val totalPrintsCount: Int = 0,
     val isCapturing: Boolean = false,
     val shutterFlashVisible: Boolean = false,
@@ -107,6 +111,9 @@ data class CameraUiState(
     val actionPopupsEnabled: Boolean = true,
     val recycleBinEnabled: Boolean = true,
     val recycleBinRetentionDays: Int = CameraPrefs.DEFAULT_RECYCLE_BIN_RETENTION_DAYS,
+    val showGrid: Boolean = false,
+    val showSpiritLevel: Boolean = false,
+    val inverseLightLiquidGlass: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showSettingsDialog: Boolean = false,
     val showFilmPackSheet: Boolean = false,
@@ -213,8 +220,19 @@ class CameraViewModel(
                         actionPopupsEnabled = prefs.actionPopupsEnabled,
                         recycleBinEnabled = prefs.recycleBinEnabled,
                         recycleBinRetentionDays = prefs.recycleBinRetentionDays,
+                        showGrid = prefs.showGrid,
+                        showSpiritLevel = prefs.showSpiritLevel,
+                        inverseLightLiquidGlass = prefs.inverseLightLiquidGlass,
                         themeMode = prefs.themeMode,
                         proModeEnabled = prefs.proModeEnabled,
+                        proSettings = state.proSettings.copy(
+                            compositionOverlay = if (prefs.showGrid) {
+                                CompositionOverlay.RULE_OF_THIRDS
+                            } else {
+                                CompositionOverlay.NONE
+                            },
+                            showSpiritLevel = prefs.showSpiritLevel
+                        ),
                         hasPresetC1 = !prefs.proPresetC1Json.isNullOrBlank(),
                         hasPresetC2 = !prefs.proPresetC2Json.isNullOrBlank(),
                         photoBoothAutoMode = run {
@@ -229,6 +247,7 @@ class CameraViewModel(
                         hiddenFilmPackIds = prefs.hiddenFilmPackIds,
                         selectedFilmPack = resolvedPack,
                         latestPrint = prints.firstOrNull(),
+                        recentPrints = prints.take(2),
                         totalPrintsCount = prints.size,
                         ejectedPrint = syncedEjected
                     )
@@ -266,8 +285,22 @@ class CameraViewModel(
         }
     }
 
+    fun onZoomRangeChanged(minZoom: Float, maxZoom: Float) {
+        val safeMin = minZoom.takeIf { it.isFinite() && it > 0f }?.coerceAtMost(1f) ?: 1f
+        val safeMax = maxZoom.takeIf { it.isFinite() && it >= safeMin }?.coerceAtMost(8f) ?: 8f
+        _uiState.update { state ->
+            state.copy(
+                minZoomRatio = safeMin,
+                maxZoomRatio = safeMax,
+                zoomRatio = state.zoomRatio.coerceIn(safeMin, safeMax)
+            )
+        }
+    }
+
     fun setZoomRatio(zoom: Float) {
-        _uiState.update { it.copy(zoomRatio = zoom.coerceIn(1f, 8f)) }
+        _uiState.update { state ->
+            state.copy(zoomRatio = zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
+        }
     }
 
     fun toggleLensFacing() {
@@ -393,9 +426,28 @@ class CameraViewModel(
     }
 
     fun updateProSettings(transform: (ProSettings) -> ProSettings) {
+        var gridChangedTo: Boolean? = null
+        var spiritLevelChangedTo: Boolean? = null
         _uiState.update { state ->
             val updated = transform(state.proSettings).clampedTo(state.proCapabilities)
-            state.copy(proSettings = updated)
+            val newShowGrid = updated.compositionOverlay == CompositionOverlay.RULE_OF_THIRDS
+            if (newShowGrid != state.showGrid) {
+                gridChangedTo = newShowGrid
+            }
+            if (updated.showSpiritLevel != state.showSpiritLevel) {
+                spiritLevelChangedTo = updated.showSpiritLevel
+            }
+            state.copy(
+                proSettings = updated,
+                showGrid = newShowGrid,
+                showSpiritLevel = updated.showSpiritLevel
+            )
+        }
+        gridChangedTo?.let { enabled ->
+            viewModelScope.launch { cameraPrefsStore.setShowGrid(enabled) }
+        }
+        spiritLevelChangedTo?.let { enabled ->
+            viewModelScope.launch { cameraPrefsStore.setShowSpiritLevel(enabled) }
         }
     }
 
@@ -490,7 +542,15 @@ class CameraViewModel(
     fun resetProSettings() {
         stopProAutomation()
         _uiState.update { state ->
-            state.copy(proSettings = ProSettings.Default.clampedTo(state.proCapabilities))
+            val resetBase = ProSettings.Default.copy(
+                compositionOverlay = if (state.showGrid) {
+                    CompositionOverlay.RULE_OF_THIRDS
+                } else {
+                    CompositionOverlay.NONE
+                },
+                showSpiritLevel = state.showSpiritLevel
+            )
+            state.copy(proSettings = resetBase.clampedTo(state.proCapabilities))
         }
         showStatusMessage("Pro Mode reset to defaults")
     }
@@ -570,6 +630,43 @@ class CameraViewModel(
         viewModelScope.launch {
             cameraPrefsStore.setRecycleBinRetentionDays(safeDays)
             printRepository.purgeExpiredRecycleBin(safeDays)
+        }
+    }
+
+    fun setShowGrid(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                showGrid = enabled,
+                proSettings = state.proSettings.copy(
+                    compositionOverlay = if (enabled) {
+                        CompositionOverlay.RULE_OF_THIRDS
+                    } else {
+                        CompositionOverlay.NONE
+                    }
+                )
+            )
+        }
+        viewModelScope.launch {
+            cameraPrefsStore.setShowGrid(enabled)
+        }
+    }
+
+    fun setShowSpiritLevel(enabled: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                showSpiritLevel = enabled,
+                proSettings = state.proSettings.copy(showSpiritLevel = enabled)
+            )
+        }
+        viewModelScope.launch {
+            cameraPrefsStore.setShowSpiritLevel(enabled)
+        }
+    }
+
+    fun setInverseLightLiquidGlass(enabled: Boolean) {
+        _uiState.update { it.copy(inverseLightLiquidGlass = enabled) }
+        viewModelScope.launch {
+            cameraPrefsStore.setInverseLightLiquidGlass(enabled)
         }
     }
 

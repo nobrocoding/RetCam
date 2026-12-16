@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -76,7 +77,6 @@ import com.example.data.local.PrintEntity
 import com.example.data.local.PrintMediaExporter
 import com.example.ui.components.ActionPopupState
 import com.example.ui.components.FloatingActionPopupPill
-import com.example.ui.components.LiquidGlassBackdropContainer
 import com.example.ui.components.LiquidGlassCircleButton
 import com.example.ui.components.PolaroidPrintCard
 import com.example.ui.components.PrintActionButtonsRow
@@ -160,11 +160,10 @@ fun PrintDetailScreen(
 
     val activePrint = prints.getOrNull(pagerState.currentPage)
 
-    LiquidGlassBackdropContainer(
-        backgroundColor = palette.settingsBackground,
-        isDark = palette.isDark,
+    Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.settingsBackground)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -265,17 +264,36 @@ fun PrintDetailScreen(
                     }
 
                     if (prints.isNotEmpty()) {
-                        Text(
-                            text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            color = palette.settingsMutedInk,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.testTag("gallery_pager_counter")
-                        )
+                        val counterTint = if (palette.isDark) {
+                            Color(0xFF282A30).copy(alpha = 0.84f)
+                        } else {
+                            Color(0xFFFDFCFA).copy(alpha = 0.88f)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .retCamLiquidGlass(
+                                    shape = CircleShape,
+                                    tint = counterTint,
+                                    isDark = palette.isDark,
+                                    shadowRadius = 7.dp,
+                                    shadowAlpha = if (palette.isDark) 0.34f else 0.12f
+                                )
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                                .testTag("gallery_pager_counter")
+                        ) {
+                            Text(
+                                text = "${(pagerState.currentPage + 1).coerceAtMost(prints.size)} / ${prints.size}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp,
+                                color = palette.settingsInk,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -386,7 +404,7 @@ fun PrintDetailScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 22.dp, start = 20.dp, end = 20.dp)
+                .padding(bottom = 94.dp, start = 20.dp, end = 20.dp)
         )
     }
 

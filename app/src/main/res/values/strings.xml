@@ -152,4 +152,7 @@
     <string name="duplicate_save_title">Already Saved</string>
     <string name="duplicate_save_message">You have already saved this to your gallery. Would you like to save it again?</string>
     <string name="action_save_again">Save Again</string>
+    <string name="settings_grid_overlay">3×3 Grid (Rule of Thirds)</string>
+    <string name="settings_spirit_level">Spirit Level</string>
+    <string name="settings_inverse_light_glass">Inverse Liquid Glass (Light Mode)</string>
 </resources>

@@ -3,9 +3,9 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Camera body & dark base palette
-val CameraHeaderCream = Color(0xFFF3EFE4)
-val CameraBodyCream = Color(0xFFEDE8DC)
-val CameraBodyCreamLower = Color(0xFFE5DFD1)
+val CameraHeaderCream = Color(0xFFF8F7F4)
+val CameraBodyCream = Color(0xFFF8F7F4)
+val CameraBodyCreamLower = Color(0xFFEEECE5)
 val CameraBodyDark = Color(0xFF1E1E20)
 val CameraDeckSurface = Color(0xFF28282C)
 val CameraSurfaceElevated = Color(0xFF323238)

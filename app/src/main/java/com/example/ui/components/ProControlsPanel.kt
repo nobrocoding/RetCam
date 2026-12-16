@@ -46,7 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,11 +66,14 @@ import com.example.data.model.CompositionOverlay
 import com.example.data.model.HistogramMode
 import com.example.data.model.ProCaptureFormat
 import com.example.data.model.ProControlTab
+import com.example.data.model.ProCoreControl
 import com.example.data.model.ProFocusMode
 import com.example.data.model.ProSettings
 import com.example.data.model.WbPreset
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LocalRetCamPalette
+import com.example.ui.theme.PureWhite
 import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.pow
@@ -102,33 +105,47 @@ fun ProControlsPanel(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalRetCamPalette.current
+    val panelTint = if (palette.isDark) {
+        Color(0xFF23252A).copy(alpha = 0.90f)
+    } else {
+        Color(0xFFFCFBF8).copy(alpha = 0.92f)
+    }
+    val neutralPillTint = if (palette.isDark) {
+        Color(0xFF2C2E35).copy(alpha = 0.84f)
+    } else {
+        Color(0xFFFDFCFA).copy(alpha = 0.88f)
+    }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colorScheme.surface,
-        shadowElevation = 3.dp,
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, colorScheme.outline, RoundedCornerShape(16.dp))
+            .retCamLiquidGlass(
+                shape = RoundedCornerShape(18.dp),
+                tint = panelTint,
+                isDark = palette.isDark,
+                shadowRadius = 8.dp,
+                shadowAlpha = if (palette.isDark) 0.32f else 0.10f
+            )
             .testTag("pro_controls_panel")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Top bar: 5 compact Pro tabs + collapse chevron
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProControlTab.entries.forEach { tab ->
@@ -148,9 +165,13 @@ fun ProControlsPanel(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.surfaceVariant)
-                        .clickable(onClick = onToggleExpanded)
+                        .retCamLiquidGlass(
+                            shape = CircleShape,
+                            tint = neutralPillTint,
+                            isDark = palette.isDark,
+                            shadowRadius = 4.dp
+                        )
+                        .clickable(role = Role.Button, onClick = onToggleExpanded)
                         .testTag("pro_panel_collapse_toggle"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -264,44 +285,57 @@ private fun ExposureTabContent(
     capabilities: CameraHardwareCapabilities,
     onUpdateSettings: ((ProSettings) -> ProSettings) -> Unit
 ) {
-    val isoMin = capabilities.isoRange.first.coerceAtLeast(1).toFloat()
-    val isoMax = capabilities.isoRange.last.coerceAtLeast(capabilities.isoRange.first + 1).toFloat()
+    val isoMin = capabilities.isoRange.first.coerceAtLeast(1)
+    val isoMax = capabilities.isoRange.last.coerceAtLeast(isoMin + 1)
+    val minIsoLog = ln(isoMin.toDouble())
+    val maxIsoLog = ln(isoMax.toDouble())
+    val isoSpan = (maxIsoLog - minIsoLog).coerceAtLeast(0.01)
+    val isoNorm = ((ln(settings.isoValue.coerceIn(isoMin, isoMax).toDouble()) - minIsoLog) / isoSpan)
+        .toFloat()
+        .coerceIn(0f, 1f)
+    val isoStops = remember(capabilities) {
+        scaleStopsForControl(ProCoreControl.ISO, capabilities)
+    }
 
-    // ISO Slider + Auto Toggle (strictly clamped to hardware ISO range)
+    // ISO Scroller + Auto Toggle (logarithmic across hardware ISO range)
     ProSliderRow(
         label = "ISO",
         valueText = if (settings.isoAuto) "AUTO" else settings.isoValue.toString(),
-        value = settings.isoValue.toFloat().coerceIn(isoMin, isoMax),
-        range = isoMin..isoMax,
+        normalizedValue = isoNorm,
+        stops = isoStops,
         autoChecked = settings.isoAuto,
         onAutoToggle = {
             onUpdateSettings { it.copy(isoAuto = !it.isoAuto) }
         },
-        onValueChange = { v ->
-            val stepped = ((v / 25f).roundToInt() * 25).coerceIn(isoMin.toInt(), isoMax.toInt())
+        onNormalizedChange = { norm ->
+            val rawIso = kotlin.math.exp(minIsoLog + norm * isoSpan).roundToInt()
+            val stepped = ((rawIso + 25) / 50 * 50).coerceIn(isoMin, isoMax)
             onUpdateSettings { it.copy(isoAuto = false, isoValue = stepped) }
         },
         sliderTestTag = "pro_iso_slider"
     )
 
-    // Shutter Speed logarithmic slider strictly clamped to hardware exposure time range
+    // Shutter Speed logarithmic scroller strictly clamped to hardware exposure time range
     val minNs = capabilities.shutterRangeNs.first.coerceAtLeast(1_000L).toDouble()
     val maxNs = capabilities.shutterRangeNs.last.coerceAtLeast(capabilities.shutterRangeNs.first + 1_000L).toDouble()
     val logMin = ln(minNs)
     val logMax = ln(maxNs)
     val shutterNorm = ((ln(settings.shutterSpeedNs.toDouble().coerceIn(minNs, maxNs)) - logMin) /
         (logMax - logMin).coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f)
+    val shutterStops = remember(capabilities) {
+        scaleStopsForControl(ProCoreControl.SHUTTER, capabilities)
+    }
 
     ProSliderRow(
         label = "SS",
-        valueText = settings.formattedShutter(),
-        value = shutterNorm,
-        range = 0f..1f,
+        valueText = settings.formattedShutterShort(),
+        normalizedValue = shutterNorm,
+        stops = shutterStops,
         autoChecked = settings.shutterAuto,
         onAutoToggle = {
             onUpdateSettings { it.copy(shutterAuto = !it.shutterAuto) }
         },
-        onValueChange = { norm ->
+        onNormalizedChange = { norm ->
             val ns = Math.E.pow(logMin + norm * (logMax - logMin)).toLong()
                 .coerceIn(minNs.toLong(), maxNs.toLong())
             onUpdateSettings { it.copy(shutterAuto = false, shutterSpeedNs = ns) }
@@ -312,11 +346,17 @@ private fun ExposureTabContent(
     // EV Compensation strictly clamped to device EV range + Auto toggle
     val minEv = capabilities.evRangeStops.start.coerceAtMost(-0.33f)
     val maxEv = capabilities.evRangeStops.endInclusive.coerceAtLeast(0.33f)
+    val evSpan = (maxEv - minEv).coerceAtLeast(0.1f)
+    val evNorm = (((if (settings.evAuto) 0f else settings.evCompensationStops.coerceIn(minEv, maxEv)) - minEv) / evSpan)
+        .coerceIn(0f, 1f)
+    val evStops = remember(capabilities) {
+        scaleStopsForControl(ProCoreControl.EV, capabilities)
+    }
     ProSliderRow(
         label = "EV",
-        valueText = if (settings.evAuto) "AUTO" else "${settings.formattedEv()} EV",
-        value = if (settings.evAuto) 0f else settings.evCompensationStops.coerceIn(minEv, maxEv),
-        range = minEv..maxEv,
+        valueText = if (settings.evAuto) "AUTO" else settings.formattedEv(),
+        normalizedValue = evNorm,
+        stops = evStops,
         autoChecked = settings.evAuto,
         onAutoToggle = {
             onUpdateSettings {
@@ -324,8 +364,9 @@ private fun ExposureTabContent(
                 else it.copy(evAuto = true, evCompensationStops = 0f)
             }
         },
-        onValueChange = { ev ->
-            val snapped = ((ev * 3f).roundToInt() / 3f).coerceIn(
+        onNormalizedChange = { norm ->
+            val rawEv = minEv + norm * evSpan
+            val snapped = ((rawEv * 3f).roundToInt() / 3f).coerceIn(
                 capabilities.evRangeStops.start,
                 capabilities.evRangeStops.endInclusive
             )
@@ -364,18 +405,21 @@ private fun FocusTabContent(
         )
     }
 
-    // Manual Focus Infinity-to-Macro slider
+    // Manual Focus Infinity-to-Macro scroller
     val mfLabel = when {
         settings.focusMode != ProFocusMode.MF -> "AUTO"
         settings.manualFocusNormalized <= 0.05f -> "∞"
         settings.manualFocusNormalized >= 0.95f -> "MACRO"
-        else -> "${(settings.manualFocusNormalized * 100).roundToInt()}%"
+        else -> settings.formattedFocusShort()
+    }
+    val mfStops = remember {
+        scaleStopsForControl(ProCoreControl.MF, CameraHardwareCapabilities())
     }
     ProSliderRow(
         label = "MF",
         valueText = mfLabel,
-        value = settings.manualFocusNormalized.coerceIn(0f, 1f),
-        range = 0f..1f,
+        normalizedValue = settings.manualFocusNormalized.coerceIn(0f, 1f),
+        stops = mfStops,
         autoChecked = settings.focusMode != ProFocusMode.MF,
         onAutoToggle = {
             onUpdateSettings {
@@ -384,8 +428,7 @@ private fun FocusTabContent(
                 )
             }
         },
-        onValueChange = { norm ->
-            onMfDraggingChanged(true)
+        onNormalizedChange = { norm ->
             onUpdateSettings {
                 it.copy(
                     focusMode = ProFocusMode.MF,
@@ -393,9 +436,7 @@ private fun FocusTabContent(
                 )
             }
         },
-        onValueChangeFinished = {
-            onMfDraggingChanged(false)
-        },
+        onDraggingChanged = onMfDraggingChanged,
         sliderTestTag = "pro_mf_slider"
     )
 }
@@ -443,15 +484,18 @@ private fun WhiteBalanceTabContent(
         }
     }
 
-    // Manual Kelvin Slider (2000K..8000K) + Auto Toggle
+    // Manual Kelvin Scroller (2000K..8000K) + Auto Toggle
+    val minK = ProSettings.MIN_WB_KELVIN.toFloat()
+    val maxK = ProSettings.MAX_WB_KELVIN.toFloat()
+    val wbNorm = ((settings.wbKelvin.toFloat().coerceIn(minK, maxK) - minK) / (maxK - minK)).coerceIn(0f, 1f)
+    val wbStops = remember {
+        scaleStopsForControl(ProCoreControl.WB, CameraHardwareCapabilities())
+    }
     ProSliderRow(
         label = "KELVIN",
         valueText = if (settings.wbAuto) "AWB" else "${settings.wbKelvin}K",
-        value = settings.wbKelvin.toFloat().coerceIn(
-            ProSettings.MIN_WB_KELVIN.toFloat(),
-            ProSettings.MAX_WB_KELVIN.toFloat()
-        ),
-        range = ProSettings.MIN_WB_KELVIN.toFloat()..ProSettings.MAX_WB_KELVIN.toFloat(),
+        normalizedValue = wbNorm,
+        stops = wbStops,
         autoChecked = settings.wbAuto,
         onAutoToggle = {
             onUpdateSettings {
@@ -459,7 +503,8 @@ private fun WhiteBalanceTabContent(
                 else it.copy(wbAuto = true, wbPreset = WbPreset.AUTO)
             }
         },
-        onValueChange = { k ->
+        onNormalizedChange = { norm ->
+            val k = minK + norm * (maxK - minK)
             val stepped = ((k / 100f).roundToInt() * 100)
                 .coerceIn(ProSettings.MIN_WB_KELVIN, ProSettings.MAX_WB_KELVIN)
             onUpdateSettings { it.copy(wbAuto = false, wbPreset = WbPreset.CUSTOM, wbKelvin = stepped) }
@@ -636,16 +681,26 @@ private fun CaptureTabContent(
             onClick = { onSavePreset(2) },
             testTag = "pro_save_c2_button"
         )
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+        val palette = LocalRetCamPalette.current
+        val resetTint = if (palette.isDark) {
+            Color(0xFF2C2E35).copy(alpha = 0.84f)
+        } else {
+            Color(0xFFFDFCFA).copy(alpha = 0.88f)
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onResetPro)
+                .retCamLiquidGlass(
+                    shape = CircleShape,
+                    tint = resetTint,
+                    isDark = palette.isDark,
+                    shadowRadius = 4.dp
+                )
+                .clickable(role = Role.Button, onClick = onResetPro)
+                .padding(horizontal = 9.dp, vertical = 4.5.dp)
                 .testTag("pro_reset_button")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -671,14 +726,13 @@ private fun CaptureTabContent(
 private fun ProSliderRow(
     label: String,
     valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int = 0,
+    normalizedValue: Float,
+    stops: List<DialStop>,
     autoChecked: Boolean? = null,
     autoLabel: String = "A",
     onAutoToggle: (() -> Unit)? = null,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: (() -> Unit)? = null,
+    onNormalizedChange: (Float) -> Unit,
+    onDraggingChanged: (Boolean) -> Unit = {},
     sliderTestTag: String? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -687,9 +741,9 @@ private fun ProSliderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp),
+            .heightIn(min = 46.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = label,
@@ -697,7 +751,7 @@ private fun ProSliderRow(
             fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
             color = colorScheme.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 42.dp, max = 56.dp),
+            modifier = Modifier.widthIn(min = 42.dp, max = 54.dp),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
@@ -711,32 +765,18 @@ private fun ProSliderRow(
             )
         }
 
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = range,
-            steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = palette.accentAmber,
-                activeTrackColor = palette.accentAmber,
-                inactiveTrackColor = colorScheme.surfaceVariant
-            ),
+        GraduatedHardwareScaleDial(
+            normalizedValue = normalizedValue,
+            centerLabel = valueText,
+            stops = stops,
+            accentColor = if (autoChecked == true) palette.accentAmber.copy(alpha = 0.80f) else LedAmber,
+            onScrub = onNormalizedChange,
+            onDoubleTap = { onAutoToggle?.invoke() },
+            onDraggingChanged = onDraggingChanged,
             modifier = Modifier
                 .weight(1f)
+                .height(42.dp)
                 .then(if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier)
-        )
-
-        Text(
-            text = valueText,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.onSurface,
-            modifier = Modifier.widthIn(min = 46.dp, max = 64.dp),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -801,7 +841,6 @@ private fun ProMiniChip(
     dotColor: Color? = null,
     testTag: String? = null
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val palette = LocalRetCamPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -810,35 +849,46 @@ private fun ProMiniChip(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
         label = "pro_mini_chip_scale"
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) palette.accentAmber else colorScheme.surfaceVariant,
+    val glassTint by animateColorAsState(
+        targetValue = when {
+            selected -> palette.accentAmber.copy(alpha = 0.90f)
+            palette.isDark -> Color(0xFF2C2E35).copy(alpha = 0.82f)
+            else -> Color(0xFFFDFCFA).copy(alpha = 0.88f)
+        },
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "pro_mini_chip_bg"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) colorScheme.onSecondary else colorScheme.onSurface,
+        targetValue = if (selected) PureWhite else palette.settingsInk,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "pro_mini_chip_text"
     )
 
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = containerColor,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(50))
+            .retCamLiquidGlass(
+                shape = CircleShape,
+                tint = glassTint,
+                isDark = if (selected) false else palette.isDark,
+                accentRimColor = if (selected) palette.accentAmber else null,
+                shadowRadius = if (isPressed) 2.dp else if (selected) 6.dp else 4.dp,
+                shadowAlpha = if (selected) 0.24f else if (palette.isDark) 0.30f else 0.10f
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
                 onClick = onClick
             )
+            .padding(horizontal = 9.dp, vertical = 5.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {

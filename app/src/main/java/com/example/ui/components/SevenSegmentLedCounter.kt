@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,7 +62,8 @@ fun SevenSegmentLedCounter(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     flickerTriggerId: Long = 0L,
-    counterSize: Dp = 50.dp
+    counterSize: Dp = 50.dp,
+    compactSingleLayer: Boolean = false
 ) {
     val settledDigit = count.coerceIn(0, 9)
     // null = all LED segments momentarily dark during cartridge eject/power-cycle
@@ -122,9 +125,13 @@ fun SevenSegmentLedCounter(
 
     val brightness = ledBrightness.value.coerceIn(0f, 1f)
     val digitForColor = displayedDigit ?: settledDigit
-    val baseLitColor = if (digitForColor == 0) ShutterRed else LedAmber
+    val baseLitColor = when {
+        digitForColor == 0 -> ShutterRed
+        compactSingleLayer -> Color(0xFFFF5228)
+        else -> LedAmber
+    }
     val litColor = baseLitColor.copy(alpha = brightness)
-    val dimColor = Color(0xFF2B251B)
+    val dimColor = if (compactSingleLayer) Color(0xFF2B1713) else Color(0xFF2B251B)
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -142,29 +149,48 @@ fun SevenSegmentLedCounter(
         label = "led_counter_shadow"
     )
 
+    val housingShape = if (compactSingleLayer) RoundedCornerShape(9.dp) else CircleShape
+    val boxSizeMod = if (compactSingleLayer) {
+        Modifier
+            .minimumInteractiveComponentSize()
+            .size(width = 44.dp, height = 30.dp)
+    } else {
+        Modifier.size(counterSize)
+    }
+
     Box(
         modifier = modifier
-            .size(counterSize)
+            .then(boxSizeMod)
             .scale(pressScale * resetPopScale.value)
             .shadow(
                 elevation = shadowDp,
-                shape = CircleShape,
+                shape = housingShape,
                 ambientColor = Color.Black.copy(alpha = 0.25f),
                 spotColor = Color.Black.copy(alpha = 0.30f),
                 clip = false
             )
-            .clip(CircleShape)
+            .clip(housingShape)
             .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF1A1A1D), PolaroidSlotBlack)
-                )
+                if (compactSingleLayer) {
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF191515), Color(0xFF0E0B0C))
+                    )
+                } else {
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF1A1A1D), PolaroidSlotBlack)
+                    )
+                }
             )
             .border(
-                width = 2.dp,
+                width = if (compactSingleLayer) 1.2.dp else 2.dp,
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF474750), Color(0xFF18181A))
+                    colors = if (compactSingleLayer) {
+                        listOf(Color(0xFF42434A), Color(0xFF18181C))
+                    } else {
+                        listOf(Color(0xFF474750), Color(0xFF18181A))
+                    }
                 ),
-                shape = CircleShape
+                shape = housingShape
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -173,7 +199,10 @@ fun SevenSegmentLedCounter(
                 onClick = onClick
             )
             .semantics { contentDescription = "$contentDesc: $settledDigit" }
-            .padding(counterSize * 0.20f)
+            .padding(
+                horizontal = if (compactSingleLayer) 12.dp else counterSize * 0.20f,
+                vertical = if (compactSingleLayer) 5.dp else counterSize * 0.20f
+            )
             .testTag("shot_counter_button"),
         contentAlignment = Alignment.Center
     ) {

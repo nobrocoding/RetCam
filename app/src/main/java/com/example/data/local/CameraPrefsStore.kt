@@ -34,7 +34,10 @@ data class CameraPrefs(
     val proModeEnabled: Boolean = false,
     val proPresetC1Json: String? = null,
     val proPresetC2Json: String? = null,
-    val photoBoothAutoMode: Boolean = false
+    val photoBoothAutoMode: Boolean = false,
+    val showGrid: Boolean = false,
+    val showSpiritLevel: Boolean = false,
+    val inverseLightLiquidGlass: Boolean = false
 ) {
     companion object {
         const val MAX_SHOTS_PER_PACK = FilmPack.STANDARD_SHOTS_PER_PACK
@@ -59,6 +62,9 @@ class CameraPrefsStore(private val context: Context) {
         val PRO_PRESET_C1 = stringPreferencesKey("pro_preset_c1")
         val PRO_PRESET_C2 = stringPreferencesKey("pro_preset_c2")
         val PHOTO_BOOTH_AUTO_MODE = booleanPreferencesKey("photo_booth_auto_mode")
+        val SHOW_GRID = booleanPreferencesKey("show_grid")
+        val SHOW_SPIRIT_LEVEL = booleanPreferencesKey("show_spirit_level")
+        val INVERSE_LIGHT_LIQUID_GLASS = booleanPreferencesKey("inverse_light_liquid_glass")
     }
 
     val prefsFlow: Flow<CameraPrefs> = context.cameraPrefsDataStore.data.map { prefs ->
@@ -85,7 +91,10 @@ class CameraPrefsStore(private val context: Context) {
             proModeEnabled = prefs[Keys.PRO_MODE_ENABLED] ?: false,
             proPresetC1Json = prefs[Keys.PRO_PRESET_C1],
             proPresetC2Json = prefs[Keys.PRO_PRESET_C2],
-            photoBoothAutoMode = prefs[Keys.PHOTO_BOOTH_AUTO_MODE] ?: false
+            photoBoothAutoMode = prefs[Keys.PHOTO_BOOTH_AUTO_MODE] ?: false,
+            showGrid = prefs[Keys.SHOW_GRID] ?: false,
+            showSpiritLevel = prefs[Keys.SHOW_SPIRIT_LEVEL] ?: false,
+            inverseLightLiquidGlass = prefs[Keys.INVERSE_LIGHT_LIQUID_GLASS] ?: false
         )
     }
 
@@ -204,6 +213,24 @@ class CameraPrefsStore(private val context: Context) {
     suspend fun setPhotoBoothAutoMode(auto: Boolean) {
         context.cameraPrefsDataStore.edit { prefs ->
             prefs[Keys.PHOTO_BOOTH_AUTO_MODE] = auto
+        }
+    }
+
+    suspend fun setShowGrid(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.SHOW_GRID] = enabled
+        }
+    }
+
+    suspend fun setShowSpiritLevel(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.SHOW_SPIRIT_LEVEL] = enabled
+        }
+    }
+
+    suspend fun setInverseLightLiquidGlass(enabled: Boolean) {
+        context.cameraPrefsDataStore.edit { prefs ->
+            prefs[Keys.INVERSE_LIGHT_LIQUID_GLASS] = enabled
         }
     }
 }
